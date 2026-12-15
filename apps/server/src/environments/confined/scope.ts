@@ -5,7 +5,9 @@ import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../..
 import { gitIdentityEnv } from '../../git/exec.js'
 import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
-import { claudeMaskedCredential } from './egress/masking.js'
+import { maskedSentinelOf } from '../../codex-accounts/homes.js'
+import { maskedGrokSentinelOf } from '../../grok-accounts/homes.js'
+import { claudeMaskedCredential, CODEX_API_KEY_VARIABLE, codexMaskedCredential, GROK_API_KEY_VARIABLE, grokMaskedCredential } from './egress/masking.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
 import { assertNoRunLaterLink } from './run-later.js'
@@ -71,6 +73,35 @@ function refuse(code: string, agent: AgentKind, message: string): never {
   throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
 }
 
+/** Ce que le masquage demande à chaque CLI à home de compte. */
+const MASKED_ACCOUNTS = {
+  codex: { variable: CODEX_API_KEY_VARIABLE, login: 'ChatGPT', sentinelOf: maskedSentinelOf, credential: codexMaskedCredential },
+  grok: { variable: GROK_API_KEY_VARIABLE, login: 'grok.com', sentinelOf: maskedGrokSentinelOf, credential: grokMaskedCredential },
+}
+
+/**
+ * Le jeton masqué d'un compte Codex ou Grok, ou le refus : une clé d'API, que
+ * `accountEnv` passe avec le home masqué du compte, dont l'`auth.json` ne porte que la
+ * sentinelle (#678, #679). Une connexion ChatGPT ou grok.com, qui rafraîchit son jeton,
+ * ne se masque pas.
+ */
+function maskedAccount(agent: 'codex' | 'grok', home: string, accountEnv: Record<string, string>) {
+  const masked = MASKED_ACCOUNTS[agent]
+  if (!accountEnv[masked.variable]) {
+    throw new EnvironmentUnavailableError(
+      MACHINE_WORKSPACE_ENVIRONMENT,
+      'Credential masking is on for {agent}, and this account signs in with {login}, whose token refreshes and cannot be masked: the session is refused rather than run with its token in the clear.',
+      { code: 'credential_masking_refreshing_account', params: { agent: AGENT_NAMES[agent], login: masked.login } },
+    )
+  }
+  const sentinel = masked.sentinelOf(home)
+  if (!sentinel) {
+    const detail = `the masked home ${home} holds no sentinel`
+    throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, detail, { code: 'credential_masking_failed', params: { detail } })
+  }
+  return masked.credential(sentinel)
+}
+
 /**
  * Ce qu'une session confinée voit de l'hôte, selon son agent. Lève quand elle ne peut
  * pas tourner confinée : elle ne retombe jamais sur la connexion du CLI de l'hôte, qui
@@ -80,11 +111,13 @@ function refuse(code: string, agent: AgentKind, message: string): never {
  *   montés depuis l'hôte, survivent au home privé (la reprise et la resynchronisation
  *   les lisent là) ; les consignes et les skills de l'utilisateur sont lisibles.
  * - Codex et Grok : le home du compte, monté en écriture (le CLI y rafraîchit sa
- *   connexion et y écrit ses fils), et lui seul (#139).
+ *   connexion et y écrit ses fils), et lui seul (#139) ; jeton masqué, le home masqué
+ *   du compte, sans la vraie clé (#678, #679).
  * - OpenCode : pas encore de compte isolé, donc pas de confinement.
  *
- * Masquage actif (D12, #423) : le jeton de Claude passe par une passerelle, et un CLI
- * dont le compte ne se masque pas encore est refusé, jamais lancé avec son jeton.
+ * Masquage actif (D12, #423) : le jeton de Claude et la clé d'API de Codex et de Grok
+ * passent par une passerelle, et un compte qui ne se masque pas (une connexion ChatGPT
+ * ou grok.com) est refusé, jamais lancé avec son jeton.
  */
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
@@ -121,11 +154,9 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!home) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
-    // Le home du compte tient un `auth.json` que le CLI rafraîchit : rien encore pour
-    // le remplacer par une sentinelle (#678, #679).
-    if (input.masking) {
-      refuse('credential_masking_unsupported', agent, 'Credential masking is on for {agent}, and its accounts cannot be masked yet: the session is refused rather than run with its token in the clear.')
-    }
+    // La clé passée par `accountEnv` se masque même si la bascule s'est éteinte depuis :
+    // elle n'entre jamais en clair dans le bac à sable.
+    if (input.masking || accountEnv[MASKED_ACCOUNTS[agent].variable]) masked.push(maskedAccount(agent, home, accountEnv))
     writable.push(home)
   }
   return {

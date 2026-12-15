@@ -92,6 +92,7 @@ import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import { readCredentialMasking } from '../settings/app-settings.js'
 import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
+import { CODEX_API_KEY_VARIABLE, GROK_API_KEY_VARIABLE } from '../environments/confined/egress/masking.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
@@ -833,14 +834,17 @@ export class SessionManager {
     // Un dossier de projet disparu refuse comme à l'envoi ; le worktree disparu, la route
     // l'a déjà refusé.
     const cwd = this.refuseMissingCwd(conversation)
-    const accountEnv = this.accountEnv(conversation, parseAgentConfig(conversation.config))
+    // Lue une fois pour le compte et la portée : une bascule entre les deux lectures ferait
+    // refuser un compte à clé d'API comme un compte ChatGPT.
+    const masking = this.maskingOf(conversation)
+    const accountEnv = this.accountEnv(conversation, parseAgentConfig(conversation.config), masking)
     const startup = this.startupSteps(conversation.id)
     await this.prepareEnvironment(conversation, startup)
     // Confinée, la session forke dans un bac à sable à elle, le temps du fork : le CLI ne
     // voit que son dossier et le home de son compte.
     const cli = this.sessionCli(
       conversation,
-      this.confinedScope(conversation, { cwd, accountEnv, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }),
+      this.confinedScope(conversation, { cwd, accountEnv, masking, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }),
     )
     try {
       // Le temps d'un fork, sans commande de préparation : rien de ce qu'elle installe ne sert ici.
@@ -1251,7 +1255,7 @@ export class SessionManager {
    * (Codex, Grok, qui refusent sans compte connecté), et le fil le dit, parce que c'est
    * un autre abonnement qui va payer le tour.
    */
-  private accountEnv(conversation: ConversationRow, config: AgentConfig): Record<string, string> {
+  private accountEnv(conversation: ConversationRow, config: AgentConfig, masking = this.maskingOf(conversation)): Record<string, string> {
     if (config.agent === 'opencode') return {}
     const missing = (code: string, message: string) => {
       this.log.append(conversation.id, { type: 'error', code, message, recoverable: true })
@@ -1284,8 +1288,8 @@ export class SessionManager {
     // aucun compte connecté, `refuseWithoutAccount` a refusé le lancement plus tôt.
     const side =
       config.agent === 'codex'
-        ? { ...this.codexAccounts, variable: 'CODEX_HOME', name: 'Codex', code: 'codex_account_missing' }
-        : { ...this.grokAccounts, variable: 'GROK_HOME', name: 'Grok', code: 'grok_account_missing' }
+        ? { ...this.codexAccounts, variable: 'CODEX_HOME', keyVariable: CODEX_API_KEY_VARIABLE, name: 'Codex', code: 'codex_account_missing' }
+        : { ...this.grokAccounts, variable: 'GROK_HOME', keyVariable: GROK_API_KEY_VARIABLE, name: 'Grok', code: 'grok_account_missing' }
     const { chosen, account } = this.soleraAccount(conversation.userId, config.agent, config.account)
     if (!account) throw accountRequired(config.agent)
     if (config.account && account !== chosen) {
@@ -1294,9 +1298,27 @@ export class SessionManager {
         : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
+    // Confinée, jeton masqué (#678, #679) : le home masqué du compte, et sa clé par la
+    // variable que le masquage remplace par la sentinelle. Un compte ChatGPT ou grok.com
+    // part sur son home, et la portée confinée le refuse : son jeton se rafraîchit.
+    const masked = masking && isConfined(environmentOf(conversation))
+    const apiKey = masked ? side.homes.apiKey(account.id) : null
+    if (apiKey) {
+      const { home } = side.homes.ensureMasked(account.id)
+      this.bringConversation(conversation, home)
+      return { [side.variable]: home, [side.keyVariable]: apiKey }
+    }
     const home = side.homes.ensure(account.id)
     this.bringConversation(conversation, home)
     return { [side.variable]: home }
+  }
+
+  /**
+   * La bascule du masquage pour le CLI de la session (D12), relue à chaque lancement comme
+   * le compte : basculer vaut pour la relance suivante. Ne vaut que confinée.
+   */
+  private maskingOf(conversation: ConversationRow): boolean {
+    return readCredentialMasking(this.db)[conversation.agent]
   }
 
   /** Le home du compte Codex ou Grok sur lequel la session partira, sur l'hôte ; rien pour un autre agent. */
@@ -1364,8 +1386,7 @@ export class SessionManager {
       agent: conversation.agent,
       transcripts: claudeTranscripts(this.config.paths, conversation),
       secrets: agentSecrets(project?.names ?? [], process.env),
-      // Relu à chaque lancement, comme le compte : basculer vaut pour la relance suivante.
-      masking: readCredentialMasking(this.db)[conversation.agent],
+      masking: this.maskingOf(conversation),
       ...input,
     })
     if (conversation.profile !== 'sealed') return scope
@@ -1474,7 +1495,9 @@ export class SessionManager {
     const cwd = this.resolveCwd(conversation)
     // Lu au lancement, comme le jeton : changer de compte relance la session.
     const account = this.accountInUse(conversation, config)
-    const accountEnv = this.accountEnv(conversation, config)
+    // Lue une fois pour le compte et la portée, comme au fork.
+    const masking = this.maskingOf(conversation)
+    const accountEnv = this.accountEnv(conversation, config, masking)
     // Le compte qui paie les tours, pour ranger leurs signaux de limite : pour Codex et
     // Grok, celui du repli quand la conversation n'en désigne pas un de connecté.
     const ledgerAccount =
@@ -1538,6 +1561,7 @@ export class SessionManager {
       this.confinedScope(conversation, {
         cwd,
         accountEnv,
+        masking,
         workTrees: projectId === null ? [] : linkedWorktreePaths(this.db, conversationId, projectId, () => {}),
         memoryDir: memoryDir(config),
         skillRoots: skillRoots(config),

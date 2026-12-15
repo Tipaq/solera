@@ -10,6 +10,25 @@ export interface MaskedCredential {
   baseUrlVariable: string
   upstream: string
   sentinelPrefix: string
+  /** Une sentinelle imposée, que le CLI lit dans un fichier de son compte (Codex, #678). */
+  sentinel?: string
+  /**
+   * Pour un CLI qui prend son URL d'API dans sa configuration et non dans une variable :
+   * les arguments à ajouter à son lancement, `{url}` remplacé par l'URL de la passerelle.
+   */
+  baseUrlArgs?: string[]
+  /** Le chemin que le CLI attend au bout de l'URL de sa variable (`/v1` pour Grok). */
+  baseUrlPath?: string
+}
+
+/** L'URL d'API que reçoit la variable du CLI : celle de la passerelle, et son chemin. */
+export function baseUrlValue(entry: MaskedCredential, url: string): string {
+  return `${url}${entry.baseUrlPath ?? ''}`
+}
+
+/** Les arguments qui donnent au CLI l'URL de sa passerelle ; aucun s'il la lit dans sa variable. */
+export function baseUrlArguments(entry: MaskedCredential, url: string): string[] {
+  return (entry.baseUrlArgs ?? []).map((arg) => arg.replaceAll('{url}', url))
 }
 
 const ANTHROPIC_API = 'https://api.anthropic.com'
@@ -32,6 +51,54 @@ export function claudeMaskedCredential(accountEnv: Record<string, string>): Mask
 }
 
 /**
+ * La clé d'API d'un compte Codex à masquer (#678). Codex la lit dans l'`auth.json` de son
+ * home : le home masqué du compte n'y porte que `sentinel`, et la vraie clé passe par
+ * une variable de Solera, que le masquage remplace par la sentinelle et que Codex
+ * ignore. L'URL de la passerelle lui arrive par `-c openai_base_url`, la seule qu'il
+ * suive (sondé sur 0.163.0 : `OPENAI_BASE_URL` n'y fait plus rien).
+ */
+export function codexMaskedCredential(sentinel: string): MaskedCredential {
+  return {
+    variable: CODEX_API_KEY_VARIABLE,
+    baseUrlVariable: 'SOLERA_CODEX_BASE_URL',
+    upstream: 'https://api.openai.com',
+    sentinelPrefix: CODEX_SENTINEL_PREFIX,
+    sentinel,
+    baseUrlArgs: ['-c', 'openai_base_url="{url}/v1"'],
+  }
+}
+
+/** Le préfixe de la sentinelle de Codex : celui d'une clé de projet, que l'API route comme elle. */
+export const CODEX_SENTINEL_PREFIX = 'sk-proj-'
+
+/** La variable où Solera passe la clé d'API d'un compte Codex à masquer. */
+export const CODEX_API_KEY_VARIABLE = 'SOLERA_CODEX_API_KEY'
+
+/**
+ * La clé d'API d'un compte Grok à masquer (#679). Grok la lit dans l'`auth.json` de son
+ * home : le home masqué du compte n'y porte que `sentinel`, et la vraie clé passe par une
+ * variable de Solera, que le masquage remplace par la sentinelle et que Grok ignore.
+ * L'URL de la passerelle lui arrive par `GROK_XAI_API_BASE_URL`, qui mène toutes ses
+ * requêtes, catalogue compris, vers elle (sondé sur 1.0.62).
+ */
+export function grokMaskedCredential(sentinel: string): MaskedCredential {
+  return {
+    variable: GROK_API_KEY_VARIABLE,
+    baseUrlVariable: 'GROK_XAI_API_BASE_URL',
+    baseUrlPath: '/v1',
+    upstream: 'https://api.x.ai',
+    sentinelPrefix: GROK_SENTINEL_PREFIX,
+    sentinel,
+  }
+}
+
+/** Le préfixe de la sentinelle de Grok : celui d'une clé d'API de xAI. */
+export const GROK_SENTINEL_PREFIX = 'xai-'
+
+/** La variable où Solera passe la clé d'API d'un compte Grok à masquer. */
+export const GROK_API_KEY_VARIABLE = 'SOLERA_GROK_API_KEY'
+
+/**
  * Les passerelles d'un bac à sable, une par jeton masqué, ouvertes au premier lancement
  * qui le porte et fermées avec lui. Tous les lancements d'une session reçoivent la même
  * sentinelle.
@@ -47,17 +114,21 @@ export class MaskedCredentials {
 
   /**
    * Remplace dans `env` chaque jeton masqué par sa sentinelle, et pose l'URL de sa
-   * passerelle. Une passerelle qui ne démarre pas fait lever : le lancement est refusé,
-   * jamais fait avec le jeton en clair.
+   * passerelle. Rend les arguments à ajouter au lancement (`baseUrlArgs`). Une passerelle
+   * qui ne démarre pas fait lever : le lancement est refusé, jamais fait avec le jeton en
+   * clair.
    */
-  async apply(env: Record<string, string>): Promise<void> {
+  async apply(env: Record<string, string>): Promise<string[]> {
+    const args: string[] = []
     for (const entry of this.masked) {
       const credential = env[entry.variable]
       if (!credential) continue
       const gateway = await this.gatewayFor(entry, credential)
       env[entry.variable] = gateway.sentinel
-      env[entry.baseUrlVariable] = gateway.url
+      env[entry.baseUrlVariable] = baseUrlValue(entry, gateway.url)
+      args.push(...baseUrlArguments(entry, gateway.url))
     }
+    return args
   }
 
   async close(): Promise<void> {
@@ -73,7 +144,7 @@ export class MaskedCredentials {
     // Le même jeton d'un lancement à l'autre ; un autre (un compte changé) a sa passerelle.
     if (known && known.credential === credential) return known.gateway
     if (known) void known.gateway.then((gateway) => gateway.close(), () => undefined)
-    const gateway = this.start({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix })
+    const gateway = this.start({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix, sentinel: entry.sentinel })
     this.gateways.set(entry.variable, { credential, gateway })
     try {
       return await gateway

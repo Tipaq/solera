@@ -4100,6 +4100,7 @@ export const en = {
   'error.confinement_agent_unsupported': "{agent} cannot run confined yet: it has no account isolated from your home.",
   'error.confinement_account_required': "A confined session needs one of your Solera accounts: the host's CLI login stays hidden from it. Pick an account for this session.",
   "error.credential_masking_unsupported": "Token masking is on for {agent}, and its accounts cannot be masked yet: the confined session is refused rather than run with its token in the clear. Turn masking off for {agent} in Settings › Agents, or start the session unconfined.",
+  "error.credential_masking_refreshing_account": "Token masking is on for {agent}, and this account signs in with {login}: its token refreshes and cannot be masked. The confined session is refused rather than run with its token in the clear. Pick an API key account, turn masking off for {agent} in Settings › Agents, or start the session unconfined.",
   "error.credential_masking_failed": "The account token could not be masked, and the session is refused rather than run with its token in the clear: {detail}",
   // La visite de première ouverture.
   "error.setup_done": "This instance already has an account. Sign in.",
@@ -4387,7 +4388,8 @@ export const en = {
   "settings.agents.masking.description": "For confined sessions: on this machine (srt), in their Docker container as in cluster pods. The agent only sees a sentinel, and Solera sets the real token on the way to the CLI's own API.",
   "settings.agents.masking.switch": "Mask the {label} token",
   "settings.agents.masking.scope.claude": "Covers the token and the API key of Solera's Claude accounts.",
-  "settings.agents.masking.scope.refused": "{label} accounts cannot be masked yet: while this is on, a confined {label} session is refused rather than run with its token in the clear.",
+  "settings.agents.masking.scope.codex": "Covers Codex API key accounts. An account signed in with ChatGPT, whose token refreshes, cannot be masked: while this is on, its confined session is refused rather than run with its token in the clear.",
+  "settings.agents.masking.scope.grok": "Covers Grok API key accounts. An account signed in with grok.com, whose token refreshes, cannot be masked: while this is on, its confined session is refused rather than run with its token in the clear.",
   "settings.agents.masking.scope.opencode": "OpenCode cannot run confined yet: this setting will apply once it can.",
   "composer.changedHere": "Changed in this session",
   "composer.changedHere.reset": "Back to the inherited setting",

@@ -140,8 +140,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       notify('_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'auto_compact_completed', tokens_before: 900, tokens_after: 300 } })
       return reply({})
     case 'authenticate':
+      // 1.0.62 accepte la clé de `XAI_API_KEY` sans l'écrire dans `auth.json` ;
+      // `FIXTURE_APIKEY_STORE=1` l'y écrit sous la forme de `store_api_key`, comme d'autres versions.
       if (message.params.methodId === 'xai.api_key' && process.env.XAI_API_KEY) {
-        writeFileSync(`${grokHome}/auth.json`, JSON.stringify({ apiKey: '***' }))
+        if (process.env.FIXTURE_APIKEY_STORE === '1') {
+          writeFileSync(`${grokHome}/auth.json`, JSON.stringify({ 'xai::api_key': { key: process.env.XAI_API_KEY, auth_mode: 'api_key', create_time: '2026-12-14T00:00:00Z', user_id: '' } }))
+        }
         return reply({})
       }
       return send({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Authentication required' } })

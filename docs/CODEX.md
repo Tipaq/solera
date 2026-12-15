@@ -165,6 +165,29 @@ found for thread id` ; copié au même chemin, il reprend sans que la base du ho
 le thread ; copié sous un autre nom, il est refusé (`does not have a canonical rollout
 file name`). Le fork tourne dans le home du compte de la conversation.
 
+### Clé masquée (D12, #678)
+
+Confinée, masquage de Codex allumé dans Réglages › Agents, une session d'un compte à clé
+d'API part sur le home masqué du compte (`<données>/codex-accounts/_masque/<id>`). Son
+`auth.json` ne porte qu'une sentinelle, la même pour toutes les sessions du compte, et le
+home du compte n'est pas monté. Les fils passent d'un home à l'autre par copie, comme
+d'un compte à l'autre ; les mémoires restent propres à chaque home. Un compte connecté
+par ChatGPT rafraîchit son jeton : sa session est refusée
+(`credential_masking_refreshing_account`).
+
+Sondé sur 0.163.0 :
+
+- `codex login --with-api-key` écrit `{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-…"}`.
+  Une connexion ChatGPT porte `"auth_mode": "chatgpt"` et des `tokens`, parfois aussi une
+  clé échangée : seul `auth_mode` les départage.
+- `OPENAI_BASE_URL` ne change rien : les requêtes partent toujours vers
+  `api.openai.com`. Seul `-c openai_base_url="<url>/v1"` est suivi, accepté après
+  `app-server`. Le masquage l'ajoute au lancement (`baseUrlArgs`). Le fournisseur
+  intégré `openai` ne se surcharge pas par `model_providers.openai`.
+- Codex ouvre d'abord un WebSocket vers `<url>/responses`. Une connexion coupée, un 404
+  ou un 501 lui font réessayer environ 6 s avant de repasser en HTTPS ; un 426 l'y
+  fait passer aussitôt, après un seul essai. Les passerelles répondent donc 426.
+
 ## Vérification et mise à jour
 
 ```sh

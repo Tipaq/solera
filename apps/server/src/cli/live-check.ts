@@ -22,8 +22,12 @@ import { createAgentRegistry, type AgentAdapter } from '../agents/registry.js'
 import type { AgentRunner } from '../agents/types.js'
 import { loadConfig } from '../config.js'
 import { startCredentialGateway } from '../environments/confined/egress/gateway.js'
-import { claudeMaskedCredential } from '../environments/confined/egress/masking.js'
-import { hostEnvironment } from '../environments/host.js'
+import { baseUrlArguments, baseUrlValue, claudeMaskedCredential, codexMaskedCredential, grokMaskedCredential } from '../environments/confined/egress/masking.js'
+import { HostEnvironment, hostEnvironment } from '../environments/host.js'
+import type { EnvironmentProvider, SpawnRequest } from '../environments/provider.js'
+import type { Process } from '../environments/process.js'
+import { CodexAccountHomes } from '../codex-accounts/homes.js'
+import { GrokAccountHomes } from '../grok-accounts/homes.js'
 
 /**
  * Le test de nuit : les vrais CLI, à la version que Solera vise, joués par leurs
@@ -47,9 +51,11 @@ import { hostEnvironment } from '../environments/host.js'
  * `CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY`, la connexion de `codex login`,
  * `XAI_API_KEY`. OpenCode passe par son modèle gratuit, sans identifiant.
  *
- * Claude joue en plus une seconde fois jeton masqué (D12, #423) : le CLI ne reçoit
- * qu'une sentinelle et l'URL d'une passerelle de Solera, qui pose le vrai jeton. C'est
- * l'essai de bout en bout qui permet d'activer le masquage de Claude par défaut.
+ * Claude, Codex et Grok jouent en plus une seconde fois jeton masqué (D12, #423, #678,
+ * #679) : le CLI ne reçoit qu'une sentinelle et l'URL d'une passerelle de Solera, qui pose
+ * le vrai jeton. C'est l'essai de bout en bout qui permet d'activer leur masquage par
+ * défaut. Codex masqué demande `OPENAI_API_KEY`, la clé que `codex login` a reçue ; Grok
+ * masqué, `XAI_API_KEY`.
  */
 
 const TURN_TIMEOUT_MS = 300_000
@@ -90,7 +96,7 @@ interface Turn {
 }
 
 /** Un tour complet sur un runner neuf, permissions et questions acceptées d'office. */
-async function playTurn(adapter: AgentAdapter, config: AgentConfig, cwd: string, prompt: string, resumeSessionId: string | null): Promise<Turn> {
+async function playTurn(adapter: AgentAdapter, config: AgentConfig, cwd: string, prompt: string, resumeSessionId: string | null, environment: EnvironmentProvider): Promise<Turn> {
   const events: SoleraEvent[] = []
   let sessionId = resumeSessionId ?? ''
   let finish: (error?: Error) => void = () => {}
@@ -99,7 +105,7 @@ async function playTurn(adapter: AgentAdapter, config: AgentConfig, cwd: string,
   // sans ce gestionnaire, Node tuerait le process sur un rejet non géré.
   completed.catch(() => {})
   const runner: AgentRunner = adapter.createRunner({
-    conversationId: `live-${adapter.kind}`, cwd, binary: adapter.binary, environment: hostEnvironment,
+    conversationId: `live-${adapter.kind}`, cwd, binary: adapter.binary, environment,
     attachmentsRoot: cwd, prototypesDir: null, resumeSessionId, config,
     projectOverview: () => `The project codename is ${CODENAME}.`,
     maskedInstructionRoots: () => [], memoryDir: () => null, skillRoots: () => [],
@@ -167,7 +173,70 @@ async function withMaskedClaude(run: () => Promise<void>): Promise<void> {
   }
 }
 
-async function check(kind: AgentKind): Promise<void> {
+/**
+ * `run` avec la clé de Codex masquée : le home masqué d'un compte, dont l'`auth.json` ne
+ * porte que la sentinelle, et un hôte qui ajoute au lancement l'argument de l'URL de la
+ * passerelle, comme le masquage d'une session confinée. `OPENAI_API_KEY` est retirée de
+ * l'environnement le temps de l'essai.
+ */
+async function withMaskedCodex(run: (environment: EnvironmentProvider) => Promise<void>): Promise<void> {
+  const real = process.env.OPENAI_API_KEY
+  assert.ok(real, 'Le masquage de Codex demande OPENAI_API_KEY.')
+  const root = await mkdtemp(join(tmpdir(), 'solera-live-codex-masked-'))
+  const { home, sentinel } = new CodexAccountHomes(root).ensureMasked('live')
+  const credential = codexMaskedCredential(sentinel)
+  const gateway = await startCredentialGateway({ upstream: credential.upstream, credential: real, sentinelPrefix: credential.sentinelPrefix, sentinel })
+  const args = baseUrlArguments(credential, gateway.url)
+  const environment = new (class extends HostEnvironment {
+    override spawn(request: SpawnRequest): Process {
+      return super.spawn({ ...request, args: [...request.args, ...args] })
+    }
+  })()
+  const previousHome = process.env.CODEX_HOME
+  process.env.CODEX_HOME = home
+  delete process.env.OPENAI_API_KEY
+  try {
+    await run(environment)
+  } finally {
+    process.env.OPENAI_API_KEY = real
+    if (previousHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previousHome
+    await gateway.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+/**
+ * `run` avec la clé de Grok masquée : le home masqué d'un compte, dont l'`auth.json` ne
+ * porte que la sentinelle, et `GROK_XAI_API_BASE_URL` vers la passerelle, comme le
+ * masquage d'une session confinée. `XAI_API_KEY` est retirée de l'environnement le temps
+ * de l'essai.
+ */
+async function withMaskedGrok(run: () => Promise<void>): Promise<void> {
+  const real = process.env.XAI_API_KEY
+  assert.ok(real, 'Le masquage de Grok demande XAI_API_KEY.')
+  const root = await mkdtemp(join(tmpdir(), 'solera-live-grok-masked-'))
+  const { home, sentinel } = new GrokAccountHomes(root).ensureMasked('live')
+  const credential = grokMaskedCredential(sentinel)
+  const gateway = await startCredentialGateway({ upstream: credential.upstream, credential: real, sentinelPrefix: credential.sentinelPrefix, sentinel })
+  const previous = { GROK_HOME: process.env.GROK_HOME, [credential.baseUrlVariable]: process.env[credential.baseUrlVariable] }
+  process.env.GROK_HOME = home
+  process.env[credential.baseUrlVariable] = baseUrlValue(credential, gateway.url)
+  delete process.env.XAI_API_KEY
+  try {
+    await run()
+  } finally {
+    process.env.XAI_API_KEY = real
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    await gateway.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+async function check(kind: AgentKind, environment: EnvironmentProvider = hostEnvironment): Promise<void> {
   const { package: pkg, version } = PREFERRED_CLI_RELEASES[kind]
   const name = process.env[`${kind.toUpperCase()}_BIN`] ?? kind
   const binary = resolveBinary(name)
@@ -184,7 +253,7 @@ async function check(kind: AgentKind): Promise<void> {
     const first = await playTurn(adapter, config, cwd,
       'Integration test. Edit note.txt so that it contains the two lines "hello" and "world", in that order, ' +
       'then reply with exactly: Done <codename> (replace <codename> by the project codename from your instructions).',
-      null)
+      null, environment)
     assert.equal((await readFile(join(cwd, 'note.txt'), 'utf8')).trim(), 'hello\nworld', 'L\'édition doit avoir eu lieu.')
     assert.ok(first.events.some((event) => event.type === 'tool.started'), 'Le tour doit passer par un outil.')
     assert.match(assistantText(first.events), new RegExp(CODENAME), 'Le prompt système injecté doit être lu.')
@@ -192,7 +261,7 @@ async function check(kind: AgentKind): Promise<void> {
 
     const second = await playTurn(adapter, config, cwd,
       'Which word did you add to note.txt in your previous turn? Do not read the file. Reply with that single word.',
-      first.sessionId)
+      first.sessionId, environment)
     assert.match(assistantText(second.events).toLowerCase(), /world/, 'La reprise doit garder l\'historique du premier tour.')
     console.log(`${kind} : OK`)
   } finally {
@@ -220,6 +289,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const jobs = kinds.flatMap((kind) => [
   { name: kind, run: () => check(kind) },
   ...(kind === 'claude' ? [{ name: 'claude (jeton masqué)', run: () => withMaskedClaude(() => check('claude')) }] : []),
+  ...(kind === 'codex' ? [{ name: 'codex (clé masquée)', run: () => withMaskedCodex((environment) => check('codex', environment)) }] : []),
+  ...(kind === 'grok' ? [{ name: 'grok (clé masquée)', run: () => withMaskedGrok(() => check('grok')) }] : []),
 ])
 let failed = false
 for (const job of jobs) {

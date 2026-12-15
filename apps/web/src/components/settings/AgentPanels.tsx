@@ -62,8 +62,8 @@ function Pending() {
 /** Ce que le masquage fait déjà pour chaque CLI : le jeton couvert, ou le refus tant qu'il ne l'est pas. */
 const MASKING_SCOPE: Record<AgentKind, MessageKey> = {
   claude: 'settings.agents.masking.scope.claude',
-  codex: 'settings.agents.masking.scope.refused',
-  grok: 'settings.agents.masking.scope.refused',
+  codex: 'settings.agents.masking.scope.codex',
+  grok: 'settings.agents.masking.scope.grok',
   opencode: 'settings.agents.masking.scope.opencode',
 }
 

@@ -113,6 +113,13 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   la session. Une passerelle du serveur (`confined/egress/gateway.ts`), que le CLI vise
   comme son URL d'API, pose le vrai jeton vers le seul hôte d'API. Un compte que le
   masquage ne couvre pas, ou une passerelle qui ne démarre pas, refuse la session.
+  Codex (#678) et Grok (#679) lisent leur clé dans l'`auth.json` de leur home : une
+  session masquée part sur le home masqué du compte, dont l'`auth.json` ne porte
+  qu'une sentinelle, propre au compte et non à la session : une session peut viser la
+  passerelle d'une autre session du même compte, qui pose la même clé, et n'y gagne
+  rien. Le home du compte, qui tient la vraie clé, n'est pas monté. Seuls les comptes à
+  clé d'API se masquent ; un compte connecté par ChatGPT ou par grok.com rafraîchit son
+  jeton, et sa session est refusée.
   Dans le cluster (#737), le pod d'une session confinée ne reçoit de même que la
   sentinelle : sa passerelle est servie par le serveur, dans un autre pod, sur le port
   des agents que la NetworkPolicy lui ouvre déjà (`confined/egress/routes.ts`). Ce port
@@ -121,8 +128,8 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   Le conteneur éphémère d'une session confinée sous Docker (#739) fait de même : sa
   passerelle est servie par le serveur principal, devant son routeur, à l'adresse où le
   conteneur joint déjà le MCP. Un serveur qui n'écoute pas encore refuse la session.
-  Couvert aujourd'hui : les comptes Claude de Solera. Codex et Grok sont refusés tant
-  que la bascule est allumée (#678, #679), et OpenCode ne tourne pas confiné.
+  Couvert aujourd'hui : les comptes Claude de Solera, et les comptes Codex et Grok à clé
+  d'API. OpenCode ne tourne pas confiné.
 - **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
   conversation et aux droits de la session, qui meurt avec elle.
 - **Dans un cluster**, une NetworkPolicy limite la sortie des pods d'environnement au
