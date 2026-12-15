@@ -638,3 +638,17 @@ test('#633 : sauter les demandes exige sealed ; ailleurs, l’auto mode, et Code
   assert.equal(allowsBypass('sealed'), true)
   assert.equal(allowsBypass('workspace'), false)
 })
+
+test("sealed dans un cluster sans les réglages du chart : le refus nomme ce qui manque (#753)", async (t) => {
+  const { db, dir } = await database(t)
+  const pods = { settings: { sealed: null, sealedMissing: ['SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts)', 'SOLERA_RUNNER_PORT'] } } as unknown as PodEnvironments
+  const environments = new Environments(db, null, () => { throw new Error('bwrap ne se sonde pas dans le cluster') }, pods)
+  const scope = { workspaces: [dir], writable: [], readable: [], homeLinks: [], env: {}, network: { agent: 'claude', mcp: { host: '127.0.0.1', port: 7518 } } }
+  const network = environments as unknown as { sealedPodNetwork(scope: unknown): unknown }
+  assert.throws(
+    () => network.sealedPodNetwork(scope),
+    (err: EnvironmentUnavailableError) =>
+      err.code === 'sealed_settings_missing' &&
+      err.params?.missing === 'SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts), SOLERA_RUNNER_PORT',
+  )
+})

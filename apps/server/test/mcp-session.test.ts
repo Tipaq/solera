@@ -13,7 +13,7 @@ import type { RunnerContext } from '../src/agents/types.js'
 import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { endpointOf, sealedPolicy } from '../src/environments/confined/sealed/policy.js'
-import { soleraUrlForAgents, soleraUrlOnMachine } from '../src/instance/agent-url.js'
+import { machineAddressOf, soleraUrlAt, soleraUrlForAgents, soleraUrlOnMachine } from '../src/instance/agent-url.js'
 import type { SecretStore } from '../src/secrets/store.js'
 import { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionMcp, sessionScope } from './session-mcp-support.js'
@@ -189,6 +189,19 @@ test("adresse de Solera pour une session sealed sur l'hôte (#746) : la boucle l
   assert.deepEqual(sealedPolicy({ agent: 'claude', mcp: endpointOf(soleraUrlOnMachine(server)) }).decide(api), { action: 'allow' })
   // Ce que donnait agentUrl : le MCP sur 443, et tout nom de domaine refusé sur ce port.
   assert.equal(sealedPolicy({ agent: 'claude', mcp: endpointOf(soleraUrlForAgents(server)) }).decide(api).action, 'deny')
+})
+
+test("MCP d'une session sealed sur l'hôte quand server.host est un nom (#753) : joint par IP, que le proxy ouvre", async () => {
+  const server = { host: 'localhost', port: 7517 }
+  assert.equal(soleraUrlOnMachine(server), 'http://127.0.0.1:7517')
+  assert.equal(await machineAddressOf('localhost'), '127.0.0.1')
+  assert.equal(await machineAddressOf('0.0.0.0'), '127.0.0.1')
+  assert.equal(await machineAddressOf('100.64.0.7'), '100.64.0.7')
+  assert.equal(await machineAddressOf('[fd7a::1]'), 'fd7a::1')
+  assert.equal(soleraUrlAt('fd7a::1', server), 'http://[fd7a::1]:7517')
+  await assert.rejects(machineAddressOf('solera-inexistant.invalid'), /server\.host "solera-inexistant\.invalid" does not resolve/)
+  const mcp = endpointOf(soleraUrlAt(await machineAddressOf('localhost'), server))
+  assert.ok(sealedPolicy({ agent: 'claude', mcp }).allowedDomains.includes('127.0.0.1:7517'))
 })
 
 test('jetons de session : un par portée, révoqués ensemble', () => {
