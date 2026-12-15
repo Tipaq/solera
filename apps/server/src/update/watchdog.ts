@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { BackupPaths } from '../backup/backup.js'
-import { underUserUnit } from '../platform/systemd-unit.js'
+import { thisProcessUnderUserUnit } from '../platform/systemd-unit.js'
 import { errorMessage } from '../text.js'
 import { LAUNCHD_LABEL, SYSTEMD_UNIT, versionOfRelease } from './layout.js'
 
@@ -232,8 +232,9 @@ export async function stopService(): Promise<void> {
 
 /**
  * Relance le service sur le lien remis en place. Sous systemd, une version qui meurt au
- * démarrage a pu épuiser `StartLimitBurst` : sans `reset-failed`, le `start` serait
- * refusé. Sous launchd, `bootout` peut rendre la main avant la fin du process, et un
+ * démarrage a pu épuiser `StartLimitBurst` : sans `reset-failed`, la relance serait
+ * refusée. `restart` et non `start` : quand l'arrêt a échoué, le service tourne encore sur
+ * la nouvelle version, et `start` n'y ferait rien. Sous launchd, `bootout` peut rendre la main avant la fin du process, et un
  * `bootstrap` trop tôt échoue : on réessaie un moment, comme `install.sh`.
  */
 export async function startService(sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))): Promise<void> {
@@ -251,7 +252,7 @@ export async function startService(sleep = (ms: number) => new Promise<void>((re
     }
   }
   await execFileAsync('systemctl', ['--user', 'reset-failed', SYSTEMD_UNIT]).catch(() => undefined)
-  await execFileAsync('systemctl', ['--user', 'start', SYSTEMD_UNIT])
+  await execFileAsync('systemctl', ['--user', 'restart', SYSTEMD_UNIT])
 }
 
 /**
@@ -260,7 +261,7 @@ export async function startService(sleep = (ms: number) => new Promise<void>((re
  * garde avec lui (ADR 0006, même détection que l'hôte de runner). Ailleurs, et sous
  * launchd, sa propre session suffit.
  */
-export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, scoped = underUserUnit()): string[] {
+export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, scoped = thisProcessUnderUserUnit()): string[] {
   const argv = [node, entry, JSON.stringify(plan)]
   if (!scoped) return argv
   return ['systemd-run', '--user', '--scope', '--collect', '--quiet', '--description=Solera: update watchdog', '--', ...argv]
