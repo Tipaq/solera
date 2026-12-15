@@ -3,7 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { ExecutionEnvironment } from '@solera/protocol'
 import { EnvironmentUnavailableError } from '../../provider.js'
-import { credentialRelay, injected, refuseUpgradeSocket, type CredentialRelay } from './gateway.js'
+import { credentialRelay, injected, isRootPath, refuseUpgradeSocket, type CredentialRelay } from './gateway.js'
 import { baseUrlArguments, baseUrlValue, type MaskedCredential } from './masking.js'
 
 /** Le chemin des passerelles sur le port des agents : `<préfixe>/<id>/v1/messages`. */
@@ -113,7 +113,8 @@ export class CredentialRoutes {
       outgoing.writeHead(404).end()
       return true
     }
-    if (!carriesSentinel(incoming, relay.sentinel)) {
+    // La racine n'est jamais relayée : le relais y répond 404, sentinelle ou non.
+    if (!isRootPath(rest.slice(slash)) && !carriesSentinel(incoming, relay.sentinel)) {
       outgoing.writeHead(401).end()
       return true
     }
