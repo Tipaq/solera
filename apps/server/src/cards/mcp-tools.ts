@@ -5,10 +5,11 @@ import { MAX_DRAFT_CARDS, cardColumnSchema, type CardColumn } from '@solera/prot
 import { globalVariant } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
 import { STEP_TO_COLUMNS, stepRefusal } from './steps.js'
-import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
+import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpTool, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { AGENT_CARD_COLUMNS, AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
 import { MAX_PRECISION_CHARS, PREPARING_TARGETS, ownCardIdOf, planPrecision, planRewrite } from '../sessions/card-gestures.js'
 import { Refusal } from '../sessions/refusal.js'
+import { addCardNoteTool } from './note-mcp-tools.js'
 
 /**
  * Les outils MCP qui écrivent sur le board, servis par le serveur (ADR 0004). Les bornes
@@ -290,6 +291,49 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): {
   return { gestures, filed: { ...filed, card: number, reason } }
 }
 
+const updateItemSchema = z.object({
+  card: z
+    .number()
+    .int()
+    .describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Par défaut, la carte de cette session.")
+    .optional(),
+  // Annoncée fermée, et refusée par `splitUpdate` avec ses propres mots.
+  column: listedAs(
+    z.string().describe('Colonne visée : todo, to_clarify (à préciser, ta carte seulement), in_progress, review, done ou abandoned. Avec `close`, done (par défaut) ou abandoned.'),
+    { enum: [...UPDATE_COLUMNS] },
+  ).optional(),
+  close: z
+    .boolean()
+    .describe(
+      "Proposer de clore la carte : la ranger en terminé si elle n'y est pas, archiver toutes ses sessions, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée.",
+    )
+    .optional(),
+  parent: z.number().int().describe('Numéro de la nouvelle parente, ou 0 pour la détacher de la sienne.').optional(),
+  due: z.string().describe("Nouvelle échéance au format AAAA-MM-JJ, ou une chaîne vide pour l'enlever.").optional(),
+  blocks: z.array(z.number().int()).describe('Cartes que celle-ci devra bloquer.').optional(),
+  unblocks: z.array(z.number().int()).describe("Cartes qu'elle cessera de bloquer.").optional(),
+  title: z
+    .string()
+    .describe('Nouveau titre de ta carte, tant qu’elle est « à préciser » : pendant sa préparation.')
+    .optional(),
+  description: z
+    .string()
+    .describe(
+      'Nouvelle description entière de ta carte, en markdown, tant qu’elle est « à préciser » : pendant sa préparation. L’ancien texte reste dans une note.',
+    )
+    .optional(),
+  append_description: z
+    .string()
+    .describe(`Ce qu'il faut ajouter à la description de ta carte, en markdown, ${MAX_PRECISION_CHARS} caractères au plus. Écrit pour être lu sans cette session.`)
+    .optional(),
+  reason: z
+    .string()
+    .describe(
+      "Pourquoi, en une phrase : ce que tu as constaté, pas ce que tu en conclus. Obligatoire pour ce qui attend un clic, c'est elle que l'utilisateur lit avant de cliquer ; facultative pour ranger ta carte, et ajoutée à la note (« PR #34 ouverte »).",
+    )
+    .optional(),
+})
+
 export const updateCardsTool = defineTool({
   name: 'update_cards',
   description:
@@ -297,55 +341,13 @@ export const updateCardsTool = defineTool({
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    changes: z
-      .array(
-        z.object({
-          card: z
-            .number()
-            .int()
-            .describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Par défaut, la carte de cette session.")
-            .optional(),
-          // Annoncée fermée, et refusée par `splitUpdate` avec ses propres mots.
-          column: listedAs(
-            z.string().describe('Colonne visée : todo, to_clarify (à préciser, ta carte seulement), in_progress, review, done ou abandoned. Avec `close`, done (par défaut) ou abandoned.'),
-            { enum: [...UPDATE_COLUMNS] },
-          ).optional(),
-          close: z
-            .boolean()
-            .describe(
-              "Proposer de clore la carte : la ranger en terminé si elle n'y est pas, archiver toutes ses sessions, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée.",
-            )
-            .optional(),
-          parent: z.number().int().describe('Numéro de la nouvelle parente, ou 0 pour la détacher de la sienne.').optional(),
-          due: z.string().describe("Nouvelle échéance au format AAAA-MM-JJ, ou une chaîne vide pour l'enlever.").optional(),
-          blocks: z.array(z.number().int()).describe('Cartes que celle-ci devra bloquer.').optional(),
-          unblocks: z.array(z.number().int()).describe("Cartes qu'elle cessera de bloquer.").optional(),
-          title: z
-            .string()
-            .describe('Nouveau titre de ta carte, tant qu’elle est « à préciser » : pendant sa préparation.')
-            .optional(),
-          description: z
-            .string()
-            .describe(
-              'Nouvelle description entière de ta carte, en markdown, tant qu’elle est « à préciser » : pendant sa préparation. L’ancien texte reste dans une note.',
-            )
-            .optional(),
-          append_description: z
-            .string()
-            .describe(`Ce qu'il faut ajouter à la description de ta carte, en markdown, ${MAX_PRECISION_CHARS} caractères au plus. Écrit pour être lu sans cette session.`)
-            .optional(),
-          reason: z
-            .string()
-            .describe(
-              "Pourquoi, en une phrase : ce que tu as constaté, pas ce que tu en conclus. Obligatoire pour ce qui attend un clic, c'est elle que l'utilisateur lit avant de cliquer ; facultative pour ranger ta carte, et ajoutée à la note (« PR #34 ouverte »).",
-            )
-            .optional(),
-        }),
-      )
-      .describe(`Les changements, de 1 à ${MAX_CARD_CHANGES} cartes.`),
+    changes: z.array(updateItemSchema).describe(`Les changements, de 1 à ${MAX_CARD_CHANGES} cartes.`),
   }),
-  handler: async (args, ctx) => {
-    const { changes } = args
+  handler: (args, ctx) => applyUpdates(args.changes, ctx),
+})
+
+async function applyUpdates(changes: CardUpdate[], ctx: McpToolContext): Promise<McpToolResult> {
+  {
     if (changes.length === 0) return toolText('Le paramètre `changes` est requis : au moins une carte, et ce qu’il faut y changer.', true)
     if (changes.length > MAX_CARD_CHANGES) {
       return toolText(`Trop de cartes à la fois (${changes.length}, ${MAX_CARD_CHANGES} au plus). Garde ce qui se décide ensemble.`, true)
@@ -413,12 +415,82 @@ export const updateCardsTool = defineTool({
       lines.push(resultText(result))
     }
     return toolText(lines.join('\n'))
-  },
-})
+  }
+}
 
 const resultText = (result: McpToolResult) => result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
 
-export const CARD_TOOLS = [updateCardsTool, createCardTool, linkCardTool, relateCardsTool, proposeCardsTool]
+/**
+ * `write_cards` (#769) : l'outil d'écriture unique des cartes. Une liste de changements
+ * typés, chacun passant par le geste qui existait déjà, avec ses droits et ses plafonds :
+ * le code les applique, la description ne les répète pas. Les anciens outils restent
+ * appelables, sans être annoncés, le temps que les clients migrent.
+ */
+const withType = <T extends string, S extends z.ZodObject>(type: T, schema: S) => z.object({ type: z.literal(type), ...schema.shape })
+
+const writeItemSchema = z.discriminatedUnion('type', [
+  withType('create', createCardTool.schema).describe('Ouvre une carte « à faire », avec parente, échéance et blocages.'),
+  withType('update', updateItemSchema).describe('Range, clôt, déplace ou réécrit une carte : ce que tu fais seul s’applique, le reste attend un clic.'),
+  withType('note', addCardNoteTool.schema).describe('Ajoute une note au fil d’une carte.'),
+  withType('relate', relateCardsTool.schema).describe('Pose ou retire un lien « liée à » ou « doublon de ».'),
+  withType('take', linkCardTool.schema).describe('Rattache cette session, lancée sans carte, à la carte qui décrit son travail.'),
+  withType('draft', proposeCardsTool.schema).describe('Un brouillon de découpage « à valider » : rien n’est créé avant le clic.'),
+])
+
+type WriteItem = z.output<typeof writeItemSchema>
+
+export const writeCardsTool = defineTool({
+  name: 'write_cards',
+  description:
+    "Écrit sur les cartes du projet, en une liste de changements typés (`type`) : `create` ouvre une carte « à faire » (pour ce qui sort du sujet de la session, ou une étape de ta carte en `parent`) ; `update` range, clôt, change la parente, l'échéance ou les blocages, ou réécrit ta carte ; `note` laisse à la session suivante ce qu'elle ne redécouvrira pas seule ; `relate` pose un lien « liée à » ou « doublon de » ; `take` rattache la session à la carte qui décrit son travail ; `draft` propose un découpage en cartes que l'utilisateur valide d'un clic. Chaque ligne de la réponse dit si le changement est appliqué ou en attente de clic (verdicts, parente, échéance, blocages, cartes des autres). `reason` dit pourquoi, et devient la note de la carte. Lis d'abord avec list_cards et read_card, pour ne pas doubler une carte.",
+  family: 'soleraMcp',
+  offered: projectSession,
+  schema: z.object({
+    changes: z.array(writeItemSchema).describe(`Les changements, de 1 à ${MAX_CARD_CHANGES}, appliqués dans l'ordre.`),
+  }),
+  handler: async ({ changes }, ctx) => {
+    if (changes.length === 0) return toolText('Le paramètre `changes` est requis : au moins un changement, avec son `type`.', true)
+    if (changes.length > MAX_CARD_CHANGES) {
+      return toolText(`Trop de changements à la fois (${changes.length}, ${MAX_CARD_CHANGES} au plus).`, true)
+    }
+    // Les lignes `update` se jugent ensemble : une seule demande de clic les couvre, et
+    // « deux fois la même carte » se voit sur toute la liste.
+    const updates = changes.filter((change): change is Extract<WriteItem, { type: 'update' }> => change.type === 'update')
+    const lines: string[] = []
+    let failed = false
+    let updated = false
+    for (const [index, change] of changes.entries()) {
+      const label = `${index + 1}. ${change.type}`
+      const { type, ...args } = change
+      let result: McpToolResult
+      if (type === 'update') {
+        if (updated) continue
+        updated = true
+        result = await applyUpdates(updates.map(({ type: _, ...rest }) => rest), ctx)
+      } else if (type === 'create') result = await createCardTool.handler(args as never, ctx)
+      else if (type === 'note') result = await addCardNoteTool.handler(args as never, ctx)
+      else if (type === 'relate') result = await relateCardsTool.handler(args as never, ctx)
+      else if (type === 'take') result = await linkCardTool.handler(args as never, ctx)
+      else if (!grantedFamilies(ctx.caller, ctx.app).has('proposeCards')) {
+        result = toolText('Cette session ne peut pas proposer de découpage : ce droit est coupé dans ses paramètres.', true)
+      } else result = await proposeCardsTool.handler(args as never, ctx)
+      lines.push(`${label} : ${resultText(result)}`)
+      if (result.isError) {
+        failed = true
+        if (index < changes.length - 1) lines.push('Les changements suivants n’ont pas été appliqués.')
+        break
+      }
+    }
+    return toolText(lines.join('\n'), failed)
+  },
+})
+
+/** Un ancien outil, appelable sans être annoncé : `write_cards` le remplace. */
+export const asLegacy = <S extends z.ZodObject>(tool: McpTool<S>): McpTool<S> => ({ ...tool, legacy: true })
+
+export const CARD_TOOLS = [writeCardsTool, updateCardsTool, createCardTool, linkCardTool, relateCardsTool, proposeCardsTool].map((tool) =>
+  tool === writeCardsTool ? tool : asLegacy(tool as McpTool),
+)
 
 /** Au nom du compte : la carte a cet auteur, sans note de provenance (`createCardFor`). */
 export const createCardGlobalTool = globalVariant(createCardTool, { project: 'required', description: CREATE_CARD_DESCRIPTION })

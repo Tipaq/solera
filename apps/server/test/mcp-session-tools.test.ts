@@ -17,7 +17,7 @@ import { sessionScope } from './session-mcp-support.js'
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'add_card_note', 'create_worktree', 'list_models', 'list_worktrees', 'notify_when_done', 'read_session_messages',
+  'create_worktree', 'list_models', 'list_worktrees', 'notify_when_done', 'read_session_messages',
   'register_action', 'rename_session', 'run_action', 'schedule_task', 'send_session_message', 'set_project_image',
   'share_artifact', 'start_session', 'update_instructions',
   // Les lectures (#363).

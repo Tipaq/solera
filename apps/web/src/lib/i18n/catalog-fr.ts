@@ -1586,6 +1586,7 @@ export const fr: Catalog = {
   'soleraTool.read_card': "Lire une carte",
   'soleraTool.add_card_note': "Noter sur une carte",
   'soleraTool.update_cards': "Changer des cartes",
+  'soleraTool.write_cards': "Écrire sur les cartes",
   'soleraTool.update_instructions': "Modifier les consignes",
   'soleraTool.move_card': "Déplacer une carte",
   'soleraTool.create_card': "Créer une carte",

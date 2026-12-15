@@ -73,6 +73,7 @@ export function git(cwd: string, ...args: string[]): string {
 // Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`), et ceux nés après
 // le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
 // testé par `branch-broker.test.ts`.
+// `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
 const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
 
 /**
@@ -301,7 +302,7 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
   // Le `.mjs` n'avait plus les outils de cartes, sauf `create_card` pour le mode global.
-  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name)).sort()
+  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name) && !(mode === 'session' && name === 'add_card_note')).sort()
   assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name) && !REWORDED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!

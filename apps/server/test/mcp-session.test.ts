@@ -98,7 +98,7 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   const client = mcpClient(app, token!)
   const names = await client.toolNames()
   assert.ok(names.includes('read_memory'))
-  assert.ok(names.includes('update_cards'))
+  assert.ok(names.includes('write_cards'))
   assert.ok(!names.includes('request_card_change'))
   assert.ok(!names.includes('create_project'))
   assert.ok(!names.includes('list_projects'), 'pas le catalogue global')
@@ -167,7 +167,7 @@ test('session : la portée suit le jeton, pas la requête', async (t) => {
     projectId: 'project', conversationId: 'conv', decisions: true, proposeCards: true, projectFiling: true,
   }))
   const all = await granted.toolNames()
-  for (const name of ['request_decision', 'propose_cards', 'create_project', 'move_conversation']) {
+  for (const name of ['request_decision', 'write_cards', 'create_project', 'move_conversation']) {
     assert.ok(all.includes(name), name)
   }
 })
