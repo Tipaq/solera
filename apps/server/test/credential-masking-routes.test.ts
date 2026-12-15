@@ -74,6 +74,19 @@ test('pods : la passerelle du port des agents pose le jeton à la place de la se
   assert.equal((await fetch(`${base}/v1/messages`, { headers: { authorization: `Bearer ${gateway.sentinel}` } })).status, 404)
 })
 
+test('pods : le `GET /` sans identifiant de Grok reçoit 404, et rien n’est relayé (sondé sur 1.0.62)', async (t) => {
+  const upstream = await echoUpstream(t)
+  const { routes, origin } = await agentPort(t)
+  const gateway = routes.open({ ...grokMaskedCredential('xai-solera-sentinel-fixe'), upstream: upstream.origin, credential: 'xai-la-vraie-cle' })
+  const base = local(gateway.url, origin)
+  // Grok le vise à l'origine de son URL d'API : le port des agents, qui ne le sert pas.
+  assert.equal((await fetch(`${origin}/`)).status, 404)
+  // À la racine de la passerelle, sentinelle ou non : 404, comme sous srt.
+  assert.equal((await fetch(`${base}/`)).status, 404)
+  assert.equal((await fetch(`${base}/?x=1`, { headers: { authorization: `Bearer ${gateway.sentinel}` } })).status, 404)
+  assert.equal(upstream.seen.length, 0)
+})
+
 /** Une demande de WebSocket, comme Codex l'envoie à son URL d'API : rend le statut reçu. */
 function upgradeStatus(url: string, sentinel: string): Promise<number> {
   return new Promise((resolve, reject) => {

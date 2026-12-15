@@ -4110,7 +4110,6 @@ export const fr: Catalog = {
   'error.confinement_failed': "Le confinement n'a pas pu démarrer : {detail}",
   'error.confinement_agent_unsupported': "{agent} ne sait pas encore tourner confiné : il n'a pas de compte isolé de ton home.",
   'error.confinement_account_required': "Une session confinée a besoin d'un de tes comptes Solera : la connexion du CLI de l'hôte lui reste cachée. Choisis un compte pour cette session.",
-  "error.credential_masking_unsupported": "Le masquage du jeton est actif pour {agent}, et ses comptes ne se masquent pas encore : la session confinée est refusée plutôt que lancée avec son jeton en clair. Coupe le masquage de {agent} dans Réglages › Agents, ou lance la session sans confinement.",
   "error.credential_masking_refreshing_account": "Le masquage du jeton est actif pour {agent}, et ce compte se connecte par {login} : son jeton se rafraîchit et ne se masque pas. La session confinée est refusée plutôt que lancée avec son jeton en clair. Choisis un compte à clé d'API, coupe le masquage de {agent} dans Réglages › Agents, ou lance la session sans confinement.",
   "error.credential_masking_failed": "Le jeton de compte n'a pas pu être masqué, et la session est refusée plutôt que lancée avec son jeton en clair : {detail}",
   // La visite de première ouverture.

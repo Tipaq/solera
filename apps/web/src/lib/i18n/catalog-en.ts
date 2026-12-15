@@ -4114,7 +4114,6 @@ export const en = {
   'error.confinement_failed': "Confinement could not start: {detail}",
   'error.confinement_agent_unsupported': "{agent} cannot run confined yet: it has no account isolated from your home.",
   'error.confinement_account_required': "A confined session needs one of your Solera accounts: the host's CLI login stays hidden from it. Pick an account for this session.",
-  "error.credential_masking_unsupported": "Token masking is on for {agent}, and its accounts cannot be masked yet: the confined session is refused rather than run with its token in the clear. Turn masking off for {agent} in Settings › Agents, or start the session unconfined.",
   "error.credential_masking_refreshing_account": "Token masking is on for {agent}, and this account signs in with {login}: its token refreshes and cannot be masked. The confined session is refused rather than run with its token in the clear. Pick an API key account, turn masking off for {agent} in Settings › Agents, or start the session unconfined.",
   "error.credential_masking_failed": "The account token could not be masked, and the session is refused rather than run with its token in the clear: {detail}",
   // La visite de première ouverture.

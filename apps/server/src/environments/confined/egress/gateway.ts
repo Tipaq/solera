@@ -153,6 +153,10 @@ export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'cred
       outgoing.writeHead(400).end()
       return
     }
+    if (isRootPath(path)) {
+      outgoing.writeHead(404, { 'content-length': '0' }).end()
+      return
+    }
     const forward = send(
       {
         protocol: upstream.protocol,
@@ -181,6 +185,16 @@ export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'cred
   }
 
   return { sentinel, relay, close: () => agent?.destroy() }
+}
+
+/**
+ * Vrai pour la racine d'une passerelle, qu'elle ne relaie jamais : aucune API de CLI n'y
+ * vit. Grok envoie un `GET /` sans identifiant à l'origine de son URL d'API (sondé sur
+ * 1.0.62) : la passerelle de la boucle locale y répond 404, comme le port des agents
+ * dans un pod, et Grok poursuit.
+ */
+export function isRootPath(path: string): boolean {
+  return path === '/' || path.startsWith('/?')
 }
 
 /**
