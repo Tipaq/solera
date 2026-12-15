@@ -65,6 +65,7 @@ import {
   resolveContainerEnv,
   RUNNER_BOOT_FILE,
   RUNNER_VOLUME,
+  runnerEntryOf,
   runnerSecretManifest,
   runsInPods,
   subPathOf,
@@ -328,6 +329,11 @@ export class PodEnvironments implements ProjectContainers {
   /** Les arrêts pour inactivité en cours : un démarrage du même projet les attend. */
   private readonly idleStopping = new Map<string, Promise<unknown>>()
   private idleSweeping = false
+  /**
+   * Le ménage des pods confinés du serveur précédent, lancé au démarrage sans être
+   * attendu : un pod confiné neuf l'attend, pour que ce ménage n'emporte pas son Secret.
+   */
+  private ephemeralSweep: Promise<unknown> | null = null
 
   constructor(
     private readonly api: KubeApi,
@@ -559,11 +565,17 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
-   * Supprime les pods confinés de cette instance : au démarrage du serveur, ceux qu'un
-   * serveur arrêté a laissés. Une seule réplique de Solera tourne sur ses données (le
+   * Supprime les pods confinés de cette instance, et leurs Secrets : au démarrage du
+   * serveur, ceux qu'un serveur arrêté a laissés. Une seule réplique de Solera tourne sur ses données (le
    * volume est ReadWriteOnce) : aucun n'a plus de propriétaire. Rend leur nombre.
    */
-  async sweepEphemeral(): Promise<number> {
+  sweepEphemeral(): Promise<number> {
+    const sweep = this.sweepOrphans()
+    this.ephemeralSweep = sweep.catch(() => undefined)
+    return sweep
+  }
+
+  private async sweepOrphans(): Promise<number> {
     const selector = encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)
     const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
     const orphans = list?.items ?? []
@@ -572,10 +584,13 @@ export class PodEnvironments implements ProjectContainers {
     if (this.settings.sealed) {
       const policies = await this.api.request<{ items: { metadata: { name: string } }[] }>(
         'GET',
-        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)}`,
+        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${selector}`,
       )
       await Promise.all((policies?.items ?? []).map((policy) => this.removeSealedPolicy(policy.metadata.name)))
     }
+    // Les Secrets du boot que leur pod n'a pas emportés : un serveur mort entre la création
+    // de l'un et de l'autre. Supprimés par leurs labels, sans `list`, qui les lirait tous.
+    await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/secrets?labelSelector=${selector}`, undefined, { missingOk: true })
     return orphans.length
   }
 
@@ -933,7 +948,7 @@ export class PodEnvironments implements ProjectContainers {
       }
     } else {
       log(`Using the pod ${name}, already in ${this.namespace}`)
-      const entry = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.command?.[4]
+      const entry = runnerEntryOf(existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.command)
       const current = await runners.bundle.ensureBundle().catch(() => null)
       if (entry && current && entry !== current) {
         log('This pod runs the runner host of an earlier Solera: restart it from Services to update it.')
@@ -1001,6 +1016,8 @@ export class PodEnvironments implements ProjectContainers {
    * agent entre la vérification et la création ouvrirait un autre dossier du volume.
    */
   private async startEphemeral(spec: EphemeralPodSpec, log: StartupLog): Promise<PodEnvironment> {
+    // Les Secrets de pods confinés y partent tous, par leurs labels : le sien ne doit pas en être.
+    await this.ephemeralSweep
     // La première étape avant tout refus : un échec dit laquelle (#743).
     enterStep(log, 'pod', 'created')
     const project = spec.project

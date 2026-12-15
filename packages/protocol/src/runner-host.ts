@@ -187,7 +187,20 @@ export type RunnerError = z.infer<typeof runnerErrorSchema>
 export const RUNNER_FEATURES = {
   /** Le serveur reçoit les messages `log` et les réécrit dans son journal (#668). */
   log: 'log',
+  /**
+   * La contre-pression des flux de processus (#749), annoncée des deux côtés : par le
+   * serveur dans son `welcome`, par l'hôte dans son `hello`. Chacun n'envoie `process.ack`
+   * qu'à un pair qui l'a annoncée, et n'attend les siens que de lui.
+   */
+  flow: 'flow',
 } as const
+
+/**
+ * Les octets bruts d'un flux de processus qu'un côté envoie sans accusé de l'autre, avec
+ * `RUNNER_FEATURES.flow` : au-delà, l'hôte cesse de lire la sortie du processus, et le
+ * serveur fait attendre qui écrit sur son entrée.
+ */
+export const RUNNER_PROCESS_WINDOW = 1_048_576
 
 /**
  * L'API de processus de l'hôte (v2, #637) : l'hôte d'un pod ou d'un conteneur lance et
@@ -228,6 +241,8 @@ const processServerMessages = [
   z.object({ t: z.literal('process.stdin'), id: processIdSchema, data: processChunkSchema }),
   z.object({ t: z.literal('process.end'), id: processIdSchema }),
   z.object({ t: z.literal('process.resize'), id: processIdSchema, cols: z.number().int().positive(), rows: z.number().int().positive() }),
+  /** Avec `RUNNER_FEATURES.flow` : des octets de sa sortie que le serveur a fait suivre. */
+  z.object({ t: z.literal('process.ack'), id: processIdSchema, bytes: z.number().int().positive() }),
   /**
    * Un signal au groupe du processus. SIGTERM et SIGHUP sont suivis de SIGKILL au groupe
    * entier s'il vit encore après le délai de l'hôte : ce que faisait `reap.ts`.
@@ -244,6 +259,8 @@ const processServerMessages = [
 const processHostMessages = [
   z.object({ t: z.literal('process.output'), id: processIdSchema, stream: z.enum(['stdout', 'stderr']), data: processChunkSchema }),
   z.object({ t: z.literal('process.data'), id: processIdSchema, data: processChunkSchema }),
+  /** Avec `RUNNER_FEATURES.flow` : des octets de son entrée que le processus a reçus. */
+  z.object({ t: z.literal('process.ack'), id: processIdSchema, bytes: z.number().int().positive() }),
   /** Sa fin, après toute sa sortie. `error` : il n'a pas démarré (introuvable, dossier absent). */
   z.object({
     t: z.literal('process.exit'),
@@ -286,6 +303,8 @@ export const runnerHostMessageSchema = z.discriminatedUnion('t', [
     conversations: z.array(z.string()),
     /** v2 : les processus qu'il porte encore ; le serveur relâche ceux qu'il ne connaît pas. */
     processes: z.array(processIdSchema).optional(),
+    /** Voir `RUNNER_FEATURES` ; absent chez un hôte qui n'en a aucune. */
+    features: z.array(z.string()).optional(),
   }),
   z.object({ t: z.literal('event'), seq: z.number().int().positive(), conversationId: z.string(), event: runnerEventSchema }),
   /** La réponse à un `call` : `error` présent si la méthode a échoué, `value` sinon. */

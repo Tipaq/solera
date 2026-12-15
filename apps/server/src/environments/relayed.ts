@@ -67,7 +67,7 @@ export abstract class RelayedEnvironment implements EnvironmentProvider {
 
   private start(child: RelayedProcess | RelayedPty, spec: HostProcessSpec, signal: AbortSignal | undefined): void {
     const sink = {
-      output: (stream: 'stdout' | 'stderr', data: Buffer) => child.output(stream, data),
+      output: (stream: 'stdout' | 'stderr', data: Buffer, forwarded: () => void) => child.output(stream, data, forwarded),
       data: (text: string) => child.data(text),
       exit: (exit: ProcessExit) => child.finishWith(exit),
     }
@@ -192,20 +192,28 @@ abstract class Relayed {
   protected abstract finish(): void
 }
 
-/** Un processus aux trois flux, dans l'environnement d'un hôte. */
+/**
+ * Un processus aux trois flux, dans l'environnement d'un hôte. Avec la contre-pression
+ * de l'hôte (#749), son entrée attend qu'il ait reçu ce qui précède, et sa sortie ne
+ * l'acquitte qu'une fois lue : un lecteur lent fait attendre le processus, comme un
+ * tube local.
+ */
 class RelayedProcess extends Relayed implements Process {
   readonly stdout = new PassThrough()
   readonly stderr = new PassThrough()
   readonly stdin: Writable
-  private pending: Array<{ data?: Buffer; end?: true }> = []
+  private pending: Array<{ data?: Buffer; written?: () => void; end?: true }> = []
+  /** Les acquittements de sortie qui attendent qu'on lise le flux. */
+  private readonly unread = { stdout: [] as Array<() => void>, stderr: [] as Array<() => void> }
 
   constructor() {
     super()
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, callback) => {
-        if (this.handle) this.handle.write(chunk)
-        else if (!this.done) this.pending.push({ data: chunk })
-        callback()
+        const written = () => callback()
+        if (this.handle) this.handle.write(chunk, written)
+        else if (!this.done) this.pending.push({ data: chunk, written })
+        else callback()
       },
       final: (callback) => {
         if (this.handle) this.handle.end()
@@ -217,13 +225,20 @@ class RelayedProcess extends Relayed implements Process {
 
   protected flush(handle: HostProcessHandle): void {
     for (const entry of this.pending.splice(0)) {
-      if (entry.data) handle.write(entry.data)
+      if (entry.data) handle.write(entry.data, entry.written)
       if (entry.end) handle.end()
     }
   }
 
-  output(stream: 'stdout' | 'stderr', data: Buffer): void {
-    if (!this.done) this[stream].write(data)
+  output(stream: 'stdout' | 'stderr', data: Buffer, forwarded: () => void): void {
+    if (this.done || this[stream].write(data)) return forwarded()
+    // Un seul écouteur par flux, quel que soit le nombre de morceaux en attente.
+    const waiting = this.unread[stream]
+    waiting.push(forwarded)
+    if (waiting.length > 1) return
+    this[stream].once('drain', () => {
+      for (const done of waiting.splice(0)) done()
+    })
   }
 
   data(text: string): void {
@@ -231,7 +246,8 @@ class RelayedProcess extends Relayed implements Process {
   }
 
   protected finish(): void {
-    this.pending = []
+    // Qui attendait d'écrire n'écrira plus : l'écriture se perd, comme sur un tube fermé.
+    for (const entry of this.pending.splice(0)) entry.written?.()
     this.stdout.end()
     this.stderr.end()
   }
@@ -264,8 +280,9 @@ class RelayedPty extends Relayed implements PtyProcess {
     }
   }
 
-  output(_stream: 'stdout' | 'stderr', data: Buffer): void {
+  output(_stream: 'stdout' | 'stderr', data: Buffer, forwarded: () => void): void {
     this.data(data.toString('utf8'))
+    forwarded()
   }
 
   data(text: string): void {

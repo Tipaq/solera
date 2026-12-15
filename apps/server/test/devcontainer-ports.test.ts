@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { connect } from 'node:net'
@@ -6,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { containerUrlFromHost } from '../src/environments/devcontainer/environment.js'
-import { attributesFor, parseListening, PortForwarder, portsConfigOf } from '../src/environments/devcontainer/ports.js'
+import { attributesFor, parseListening, PortForwarder, portsConfigOf, type RelayLauncher } from '../src/environments/devcontainer/ports.js'
+import { childProcess } from '../src/environments/process.js'
 
 /** Une ligne de `/proc/net/tcp` : l'adresse locale en hexadécimal, et l'état. */
 function procLine(local: string, state: string): string {
@@ -58,6 +60,12 @@ test('forwardPorts et portsAttributes se lisent comme VS Code les écrit', () =>
   assert.equal(attributesFor(config, 4000).label, 'autre')
   assert.deepEqual(portsConfigOf(null), { forward: [], attributes: [], other: {} })
 })
+
+/**
+ * Le relais lancé ici, comme l'hôte du conteneur le lancerait chez lui : le serveur du
+ * « conteneur » écoute sur la boucle locale du test.
+ */
+const relayHere: RelayLauncher = ([command = '', ...args]) => childProcess(spawn(command, args))
 
 /**
  * Un `docker` qui joue le conteneur sur l'hôte : `cat /proc/net/tcp*` rend le fichier
@@ -112,7 +120,7 @@ test("un port qui écoute dans le conteneur est servi sur l'hôte, sous un autre
   // Le serveur du « conteneur » écoute sur l'hôte : son numéro y est donc pris.
   const port = await httpServer(t, 'depuis le conteneur')
   await fake.listen([procLine(`0100007F:${hex(port)}`, '0A')])
-  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({}), { pollMs: 60_000 })
+  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({}), relayHere, { pollMs: 60_000 })
   t.after(() => forwarder.close())
   await forwarder.start()
 
@@ -139,7 +147,7 @@ test("une connexion relayée garde le conteneur en usage tant qu'elle reste ouve
   const fake = await fakeContainer(t)
   const port = await httpServer(t, 'aperçu')
   await fake.listen([procLine(`0100007F:${hex(port)}`, '0A')])
-  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({}), { pollMs: 60_000 })
+  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({}), relayHere, { pollMs: 60_000 })
   t.after(() => forwarder.close())
   await forwarder.start()
   assert.equal(forwarder.inUse(), false)
@@ -168,6 +176,7 @@ test('un port déclaré est servi avant d’écouter ; requireLocalPort le laiss
       forwardPorts: [taken, 'db:5432'],
       portsAttributes: { [String(taken)]: { requireLocalPort: true, label: 'Web' } },
     }),
+    relayHere,
     { pollMs: 60_000 },
   )
   t.after(() => forwarder.close())
@@ -190,6 +199,7 @@ test('un port ignoré par portsAttributes ne se redirige pas', async (t) => {
     'c0ffee',
     fake.docker,
     portsConfigOf({ portsAttributes: { '9000': { onAutoForward: 'ignore' } } }),
+    relayHere,
     { pollMs: 60_000 },
   )
   t.after(() => forwarder.close())
@@ -201,7 +211,7 @@ test("un conteneur sur le réseau de l'hôte n'est ni relayé ni sondé : Solera
   const fake = await fakeContainer(t, 'host')
   const port = await httpServer(t, 'hôte')
   await fake.listen([procLine(`0100007F:${hex(port)}`, '0A')])
-  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({ forwardPorts: [3000] }), { pollMs: 10 })
+  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({ forwardPorts: [3000] }), relayHere, { pollMs: 10 })
   t.after(() => forwarder.close())
   await forwarder.start()
   await new Promise((resolve) => setTimeout(resolve, 50))
@@ -214,7 +224,7 @@ test("un conteneur sur le réseau de l'hôte n'est ni relayé ni sondé : Solera
 test("un docker inspect qui échoue en passant ne relâche pas les ports ; un conteneur arrêté, si", async (t) => {
   const fake = await fakeContainer(t)
   let gone = false
-  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({ forwardPorts: [3000] }), {
+  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({ forwardPorts: [3000] }), relayHere, {
     pollMs: 60_000,
     onGone: () => {
       gone = true
@@ -235,7 +245,7 @@ test("un docker inspect qui échoue en passant ne relâche pas les ports ; un co
 test("un serveur de la boucle locale du conteneur se joint de l'hôte par un relais, jusqu'à sa fermeture", async (t) => {
   const fake = await fakeContainer(t)
   const port = await httpServer(t, 'opencode serve')
-  const reach = await containerUrlFromHost(fake.docker, { id: 'c0ffee', hostAddress: 'host.docker.internal' }, `http://127.0.0.1:${port}`)
+  const reach = await containerUrlFromHost(fake.docker, { id: 'c0ffee', hostAddress: 'host.docker.internal' }, `http://127.0.0.1:${port}`, relayHere)
   const relayed = new URL(reach.url)
   assert.equal(relayed.hostname, '127.0.0.1')
   assert.notEqual(Number(relayed.port), port)
@@ -247,6 +257,6 @@ test("un serveur de la boucle locale du conteneur se joint de l'hôte par un rel
   )
 
   // Sur le réseau de l'hôte, rien à relayer.
-  const shared = await containerUrlFromHost(fake.docker, { id: 'c0ffee', hostAddress: '127.0.0.1' }, `http://127.0.0.1:${port}`)
+  const shared = await containerUrlFromHost(fake.docker, { id: 'c0ffee', hostAddress: '127.0.0.1' }, `http://127.0.0.1:${port}`, relayHere)
   assert.equal(shared.url, `http://127.0.0.1:${port}`)
 })
