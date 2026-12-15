@@ -22,6 +22,12 @@ import type { StartupLog } from './startup-log.js'
  */
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner qui porte ses processus (#637) : les runners de ses
+   * sessions y tournent aussi. Absent : ils tournent dans le serveur, ou dans l'hôte de
+   * la machine.
+   */
+  readonly runnerHost?: string
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */
   spawn(request: SpawnRequest): Process
   /** Un processus dans un pseudo-terminal : un shell, une action de projet, une connexion interactive. */
@@ -86,6 +92,12 @@ export interface EnvironmentProvider {
    * l'aperçu web d'une session confinée dans un dev container (#145). Absent : aucun.
    */
   forwardedPorts?(): ForwardedPortDto[]
+  /**
+   * Ce qu'un runner porté par `runnerHost` ajoute à l'environnement de l'hôte pour ses
+   * CLI : l'environnement de connexion d'un pod, `remoteEnv` compris, que l'hôte, lancé
+   * par la commande du conteneur, n'a pas. Absent : rien.
+   */
+  runnerEnv?(): Record<string, string>
   /** Libère ce que l'environnement tient pour Solera. Sans effet sur l'hôte. */
   close(): Promise<void>
 }

@@ -13,7 +13,7 @@ import {
 import { resolveBinary } from '../agents/cli-binary.js'
 import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import type { Devcontainers } from '../environments/devcontainer/containers.js'
-import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
+import { devcontainerIdOf } from '../environments/devcontainer/hosted.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
 import { vscodeIn } from '../environments/devcontainer/running.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
@@ -394,9 +394,10 @@ export class EnvironmentInventory {
       const companions = main?.composeProject
         ? listed.filter((other) => other.composeProject === main.composeProject && other.id !== main.id)
         : []
-      const matches = (environment: EnvironmentProvider) =>
-        environment instanceof DevcontainerEnvironment &&
-        (main ? environment.containerId.startsWith(main.id) : environment.containerId === solera.containerId)
+      const matches = (environment: EnvironmentProvider) => {
+        const id = devcontainerIdOf(environment)
+        return id !== null && (main ? id.startsWith(main.id) : id === solera.containerId)
+      }
       const { state, error } = containerState(main, solera)
       const entry: ScannedEnvironment = {
         id: environmentServiceId({ kind: 'devcontainer', projectId: project.id }),

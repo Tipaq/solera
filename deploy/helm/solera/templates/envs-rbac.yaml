@@ -3,9 +3,10 @@
 {{- if eq (include "solera.serviceAccountName" .) "default" }}
 {{- fail "environments.enabled : Solera a besoin de son propre compte de service (serviceAccount.create, ou serviceAccount.name), pas de `default`, que tout pod du namespace reçoit" }}
 {{- end }}
-# Les droits de Solera sur ses pods d'environnement, et rien d'autre : ni Secret, ni
-# ConfigMap, ni PVC, ni compte de service, ni droit hors de ce namespace. Seuls les
-# Services de l'aperçu s'y ajoutent, avec `environments.previewTag`.
+# Les droits de Solera sur ses pods d'environnement, et rien d'autre : ni ConfigMap, ni
+# PVC, ni compte de service, ni droit hors de ce namespace. Seuls les Secrets du boot de
+# l'hôte de runner de chaque pod (#652), et les Services de l'aperçu avec
+# `environments.previewTag`.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -22,11 +23,8 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list", "create", "delete"]
-  # create : l'exec en SPDY comme en WebSocket depuis Kubernetes 1.35. get : les
-  # clients plus anciens qui ouvrent le WebSocket par un GET ; rien de plus que create.
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create", "get"]
+  # Pas de pods/exec : tout ce qui tourne dans un pod passe par son hôte de runner, qui
+  # joint lui-même Solera (#652, #654).
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
@@ -34,6 +32,14 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list"]
+  # Un Secret par pod, créé avant lui, monté en lecture seule pour son hôte de runner,
+  # rattaché à lui (patch : ownerReferences) et supprimé avec lui (#652). Ni list ni
+  # watch : Solera ne relit que celui d'un pod qu'il retrouve. deletecollection : au
+  # démarrage, les Secrets des pods confinés qu'un serveur arrêté a laissés, par leurs
+  # labels, sans les lire.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch", "delete", "deletecollection"]
   {{- if .Values.environments.previewTag }}
   - apiGroups: [""]
     resources: ["services"]

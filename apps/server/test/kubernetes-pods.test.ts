@@ -1,12 +1,12 @@
-import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { execStatus, KubeError, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
-import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
+import { KubeError, type KubeApi } from '../src/environments/kubernetes/api.js'
+import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
@@ -15,10 +15,15 @@ import {
   podManifest,
   podNameOf,
   resolveContainerEnv,
+  RUNNER_LAUNCHER,
+  RUNNER_SWEEP,
+  runnerSecretManifest,
   subPathOf,
+  targetOfLog,
 } from '../src/environments/kubernetes/spec.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import { podState } from '../src/services/environments.js'
+import { fakePodRunners, POD_LOG } from './pod-runners.js'
 
 const WORKSPACE = '/home/node/workspace/shop'
 
@@ -111,12 +116,14 @@ test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte le
       ],
     },
     memory: { request: '512Mi', limit: '4Gi' },
+    runner: { secret: 'solera-env-x', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/1-abc/main.js' },
   }) as {
     metadata: { name: string }
     spec: {
       automountServiceAccountToken: boolean
       securityContext: Record<string, unknown>
-      containers: { securityContext: Record<string, unknown>; resources: Record<string, Record<string, string>>; volumeMounts: Record<string, unknown>[] }[]
+      containers: { command: string[]; securityContext: Record<string, unknown>; resources: Record<string, Record<string, string>>; volumeMounts: Record<string, unknown>[] }[]
+      volumes: Record<string, unknown>[]
     }
   }
   assert.match(manifest.metadata.name, /^solera-env-[0-9a-f]{12}$/)
@@ -130,8 +137,26 @@ test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte le
   const [container] = manifest.spec.containers
   assert.deepEqual(container!.securityContext, { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] } })
   assert.deepEqual(container!.resources, { requests: { memory: '512Mi' }, limits: { memory: '4Gi' } })
-  assert.ok(container!.volumeMounts.every((mount) => typeof mount.subPath === 'string' && mount.subPath !== ''))
+  const volumeMounts = container!.volumeMounts.filter((mount) => mount.name !== 'solera-runner')
+  assert.ok(volumeMounts.every((mount) => typeof mount.subPath === 'string' && mount.subPath !== ''))
   assert.deepEqual(container!.volumeMounts[2], { name: 'data', mountPath: '/opt/solera/agents', subPath: 'container-agents', readOnly: true })
+  // L'hôte de runner est la commande du conteneur ; son boot vient du Secret, en lecture seule (#652).
+  assert.deepEqual(container!.command, ['/bin/sh', '-c', RUNNER_LAUNCHER, '/opt/solera/agents/node/v22.24.0', '/opt/solera/agents/runner-host/1-abc/main.js'])
+  assert.deepEqual(container!.volumeMounts.at(-1), { name: 'solera-runner', mountPath: '/run/solera/runner', readOnly: true })
+  assert.deepEqual(manifest.spec.volumes.at(-1), { name: 'solera-runner', secret: { secretName: 'solera-env-x', defaultMode: 0o444 } })
+})
+
+test("le Secret du boot porte les labels du pod et le boot en JSON ; la cible se lit dans la sortie du conteneur (#652)", () => {
+  const secret = runnerSecretManifest({ name: 'solera-env-x', namespace: 'solera-envs', instance: 'abcd1234', projectId: 'p1' }, { token: 'srh_x', bundledPty: true }) as {
+    metadata: { name: string; labels: Record<string, string> }
+    stringData: Record<string, string>
+  }
+  assert.equal(secret.metadata.name, 'solera-env-x')
+  assert.deepEqual(secret.metadata.labels, { 'app.kubernetes.io/managed-by': 'solera', 'solera.dev/instance': 'abcd1234', 'solera.dev/project': 'p1' })
+  assert.deepEqual(JSON.parse(secret.stringData['boot.json']!), { token: 'srh_x', bundledPty: true })
+  assert.deepEqual(targetOfLog('Container started\nsolera-target aarch64 musl\nhost…'), { machine: 'aarch64', musl: true })
+  assert.deepEqual(targetOfLog('Container started\nsolera-target x86_64\n'), { machine: 'x86_64', musl: false })
+  assert.equal(targetOfLog('Container started\n'), null)
 })
 
 test("un sous-chemin reste dans son volume et n'en est jamais la racine", () => {
@@ -141,62 +166,6 @@ test("un sous-chemin reste dans son volume et n'en est jamais la racine", () => 
   assert.equal(subPathOf('/data', '/data/../etc'), null)
   assert.equal(subPathOf('/home/node/workspace', '/srv/shop'), null)
 })
-
-test("le statut d'un exec rend le code de sortie, et une commande qui n'a pas tourné est une erreur", () => {
-  assert.deepEqual(execStatus('{"metadata":{},"status":"Success"}'), { code: 0, error: null })
-  assert.deepEqual(
-    execStatus(
-      '{"status":"Failure","message":"command terminated with non-zero exit code","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}',
-    ),
-    { code: 3, error: null },
-  )
-  const failed = execStatus('{"status":"Failure","message":"container not found (\\"dev\\")"}')
-  assert.equal(failed.code, null)
-  assert.match(failed.error!.message, /container not found/)
-})
-
-test("l'environnement d'un lancement se relit tel quel par un shell, apostrophes et retours à la ligne compris", () => {
-  const env = { A: "l'eau", B: 'deux\nlignes', C: '$HOME `id`', 'NOT-VALID': 'x' }
-  const out = execFileSync('/bin/sh', ['-c', `${envScript(env)}printf '%s|%s|%s' "$A" "$B" "$C"`], { encoding: 'utf8' })
-  assert.equal(out, "l'eau|deux\nlignes|$HOME `id`")
-  assert.doesNotMatch(envScript(env), /NOT-VALID/)
-})
-
-/** Un `exec` joué d'avance : ce qu'il reçoit est noté, il sort avec le code donné. */
-function fakeApi(answer: (options: ExecOptions, stdin: string) => { stdout?: string; code: number }) {
-  const calls: { options: ExecOptions; stdin: string; sizes: [number, number][] }[] = []
-  const api = {
-    exec(options: ExecOptions): ExecStream {
-      const call = { options, stdin: '', sizes: [] as [number, number][] }
-      calls.push(call)
-      const outs: ((data: Buffer) => void)[] = []
-      const exits: ((code: number | null, error: Error | null) => void)[] = []
-      let ended = false
-      const finish = () => {
-        if (ended) return
-        ended = true
-        setImmediate(() => {
-          const result = answer(options, call.stdin)
-          if (result.stdout) for (const listener of outs) listener(Buffer.from(result.stdout))
-          for (const listener of exits) listener(result.code, null)
-        })
-      }
-      return {
-        onStdout: (listener) => outs.push(listener),
-        onStderr: () => undefined,
-        onExit: (listener) => exits.push(listener),
-        write: (data) => {
-          call.stdin += String(data)
-        },
-        end: finish,
-        resize: (cols: number, rows: number) => void call.sizes.push([cols, rows]),
-        close: () => undefined,
-      }
-    },
-  } as unknown as KubeApi
-  return { api, calls }
-}
-
 const POD: RunningPod = {
   name: 'solera-env-0123456789ab',
   namespace: 'solera-envs',
@@ -207,49 +176,39 @@ const POD: RunningPod = {
   soleraUrl: 'http://solera.solera.svc:7517',
 }
 
-test("un lancement dépose son environnement dans le pod, puis lance la commande dans son dossier, sans jeton sur la ligne", async () => {
-  const { api, calls } = fakeApi((options) => (options.command[2]?.startsWith('umask') ? { code: 0 } : { stdout: 'ok\n', code: 4 }))
-  const environment = new PodEnvironment(POD, api, { PATH: '/srv/bin', KEEP: 'same' })
+test("un lancement passe par l'hôte du pod : son environnement de connexion, ce que Solera ajoute, son dossier, sans jeton sur la ligne (#652)", async () => {
+  const runners = fakePodRunners(() => ({ stdout: 'ok\n', code: 4 }))
+  const environment = new PodEnvironment(POD, runners.processRelay(`pod:${POD.name}`), null, { PATH: '/srv/bin', KEEP: 'same' })
+  assert.equal(environment.runnerHost, `pod:${POD.name}`)
   const result = await environment.exec({
     command: 'git',
     args: ['status'],
-    cwd: `${WORKSPACE}/sub`,
     env: { PATH: '/srv/bin', KEEP: 'same', CLAUDE_CODE_OAUTH_TOKEN: 'secret' },
     timeoutMs: 5_000,
   })
   assert.deepEqual(result, { stdout: 'ok\n', stderr: '', code: 4 })
-  const [writer, launch] = calls
-  assert.equal(writer!.options.tty, false)
-  // L'environnement du pod, plus ce que Solera ajoute ; ni le PATH du serveur ni ce qu'il a déjà.
-  assert.match(writer!.stdin, /export CLAUDE_CODE_OAUTH_TOKEN='secret'/)
-  assert.match(writer!.stdin, /export PATH='\/usr\/local\/bin:\/usr\/bin'/)
-  assert.doesNotMatch(writer!.stdin, /KEEP/)
-  const envFile = writer!.options.command[3]!
-  assert.match(envFile, /^\/tmp\/solera-.*\.env$/)
-  assert.deepEqual(launch!.options.command.slice(3), [envFile, launch!.options.command[4], `${WORKSPACE}/sub`, 'git', 'status'])
-  assert.ok(calls.every((call) => !call.options.command.join(' ').includes('secret')))
+  const [call] = runners.spawned
+  assert.equal(call!.key, `pod:${POD.name}`)
+  assert.deepEqual([call!.spec.command, ...call!.spec.args], ['git', 'status'])
+  // Le dossier du projet par défaut ; l'environnement du pod, plus ce que Solera ajoute.
+  assert.equal(call!.spec.cwd, WORKSPACE)
+  assert.equal(call!.spec.env!.CLAUDE_CODE_OAUTH_TOKEN, 'secret')
+  assert.equal(call!.spec.env!.PATH, '/usr/local/bin:/usr/bin')
+  assert.equal(call!.spec.env!.KEEP, undefined)
 })
 
-test("un terminal vide devient le shell de connexion du pod, et Solera s'y joint par son Service", () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  const environment = new PodEnvironment(POD, api)
+test("un terminal vide devient le shell de connexion du pod, et Solera s'y joint par son Service", async () => {
+  const runners = fakePodRunners()
+  const environment = new PodEnvironment(POD, runners.processRelay(`pod:${POD.name}`))
   environment.spawnPty({ command: '/bin/zsh', args: [], name: 'xterm-256color', cols: 80, rows: 24 })
   assert.equal(environment.urlOfHost('http://127.0.0.1:7517/mcp?x=1'), 'http://solera.solera.svc:7517/mcp?x=1')
   assert.equal(environment.urlOfHost('https://example.com/a'), 'https://example.com/a')
   assert.equal(environment.pathInside(WORKSPACE), WORKSPACE)
   assert.equal(environment.resolveBinary('/usr/bin/claude'), POD.agents.get('claude'))
-  return new Promise<void>((resolve) => {
-    setImmediate(() => {
-      setImmediate(() => {
-        const launch = calls[1]
-        assert.equal(launch?.options.tty, true)
-        assert.deepEqual(launch?.options.command.slice(-2), ['/bin/bash', '-l'])
-        // La taille demandée est celle que l'`exec` reçoit dès son ouverture.
-        assert.deepEqual(launch?.sizes, [[80, 24]])
-        resolve()
-      })
-    })
-  })
+  await new Promise((resolve) => setImmediate(resolve))
+  const [call] = runners.spawned
+  assert.deepEqual([call!.spec.command, ...call!.spec.args], ['/bin/bash', '-l'])
+  assert.deepEqual(call!.spec.pty, { name: 'xterm-256color', cols: 80, rows: 24 })
 })
 
 const RUNNING: PodObject = {
@@ -271,38 +230,6 @@ test("l'état d'un pod suit l'API, et ses homes montés se lisent dans ses monta
   assert.deepEqual(podState(pulling, { starting: false, failure: null }), { state: 'failed', error: 'not found' })
   const creating: PodObject = { metadata: { name: 'x' }, status: { phase: 'Pending', containerStatuses: [{ state: { waiting: { reason: 'ContainerCreating' } } }] } }
   assert.equal(podState(creating, { starting: false, failure: null }).state, 'starting')
-})
-
-/** Laisse passer les `exec` du faux pod, qui répondent à `setImmediate`. */
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
-
-test("fermer un terminal tue le shell qui tourne vraiment dans le pod, pas celui que l'hôte demandait", async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  const pty = new PodEnvironment(POD, api).spawnPty({ command: '/bin/zsh', args: [], name: 'xterm', cols: 80, rows: 24 })
-  await settle()
-  pty.kill()
-  const reap = calls.at(-1)!.options.command
-  // Le pid se vérifie contre `bash`, le shell de connexion du pod.
-  assert.equal(reap.at(-1), 'bash')
-  assert.match(reap[2]!, /kill -TERM/)
-})
-
-test("arrêté avant de partir, un lancement n'a pas lieu et son fichier d'environnement est effacé", async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  const child = new PodEnvironment(POD, api).spawn({ command: 'sleep', args: ['300'], env: { TOKEN: 'secret' } })
-  child.kill()
-  assert.deepEqual(await child.exit, { code: null, signal: 'SIGTERM' })
-  await settle()
-  const scripts = calls.map((call) => call.options.command[2])
-  assert.ok(!scripts.some((script) => script?.includes('exec "$@"')), 'le lanceur ne doit pas partir')
-  const removal = calls.find((call) => call.options.command[2] === 'rm -f "$0"')
-  assert.equal(removal?.options.command[3], calls[0]!.options.command[3])
-})
-
-test('un exec dont le signal est déjà annulé ne lance rien', async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  await assert.rejects(new PodEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
-  assert.equal(calls.length, 0)
 })
 
 /** Les réglages des pods d'un serveur de test, ceux que `podSettingsOf` donnerait. */
@@ -329,6 +256,7 @@ function servicePods(data: string, pod: () => PodObject | null = () => null) {
     request: async (method: string, path: string) => {
       calls.push(`${method} ${path}`)
       if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
+      if (path.includes('/secrets')) return null
       return method === 'GET' ? pod() : null
     },
   } as unknown as KubeApi
@@ -338,6 +266,8 @@ function servicePods(data: string, pod: () => PodObject | null = () => null) {
     { data, containerAgents: join(data, 'container-agents') } as Paths,
     () => [],
   )
+  const runners = fakePodRunners()
+  pods.useRunnerHosts(runners.hosts, runners.bundle)
   pods.deleteTimeoutMs = 0
   const volume = join(data, 'service-data', 'p1', 'pgdata')
   mkdirSync(volume, { recursive: true })
@@ -355,7 +285,11 @@ test('un projet supprimé emporte son pod et les volumes de ses services (#386)'
     writeFileSync(join(volume, 'PG_VERSION'), '16')
     assert.equal(pods.hasServiceData('p1'), true)
     await pods.removeProject('p1')
-    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    // Le pod, et le Secret de son hôte de runner avec lui.
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [
+      `DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`,
+      `DELETE /api/v1/namespaces/solera-envs/secrets/${pods.podName('p1')}`,
+    ])
     assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
     assert.equal(existsSync(join(data, 'service-data')), true)
   } finally {
@@ -374,7 +308,11 @@ test("réinitialiser supprime le pod, efface ses volumes puis le recrée ; refus
     assert.throws(() => pods.resetServiceData(project), /starting/)
     // La recréation échoue ici faute de devcontainer.json : les données sont effacées avant.
     await assert.rejects(pending, ContainerRefusal)
-    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    // Le pod, et le Secret de son hôte de runner avec lui.
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [
+      `DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`,
+      `DELETE /api/v1/namespaces/solera-envs/secrets/${pods.podName('p1')}`,
+    ])
     assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
     assert.equal(pods.status('p1').starting, false)
   } finally {
@@ -413,7 +351,7 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     const api = {
       request: async (method: string, path: string, body?: unknown) => {
         if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
-        if (method === 'POST') created = body as PodObject
+        if (method === 'POST' && path.endsWith('/pods')) created = body as PodObject
         // Le pod créé « disparaît » aussitôt : le démarrage s'arrête, son manifeste est lu.
         return null
       },
@@ -433,6 +371,8 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
       } as Paths,
       (projectId) => (projectId === 'p1' ? ['alice'] : ['bob']),
     )
+    const runners = fakePodRunners()
+    pods.useRunnerHosts(runners.hosts, runners.bundle)
     const project = { id: 'p1', workspacePath }
     // Sans la confiance du propriétaire, rien n'est créé (#402).
     await assert.rejects(pods.prepare(project, { cwd: workspacePath, userId: 'carol' }, false), { code: 'devcontainer_untrusted' })
@@ -458,7 +398,7 @@ function manifestPods(data: string, settings: Partial<PodSettings>, namespace: (
   const api = {
     request: async (method: string, path: string, body?: unknown) => {
       if (path === NAMESPACE_PATH) return namespace()
-      if (method === 'POST') created.push(body as PodObject)
+      if (method === 'POST' && path.endsWith('/pods')) created.push(body as PodObject)
       return null
     },
   } as unknown as KubeApi
@@ -478,6 +418,8 @@ function manifestPods(data: string, settings: Partial<PodSettings>, namespace: (
     } as Paths,
     (projectId) => (projectId === THREADS_POD_PROJECT ? ['alice'] : []),
   )
+  const runners = fakePodRunners()
+  pods.useRunnerHosts(runners.hosts, runners.bundle)
   return { pods, created }
 }
 
@@ -556,12 +498,101 @@ test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis s
   }
 })
 
+/** Un cluster où le pod du projet existe déjà (`existing`), ou se crée prêt ; son hôte répond aux sondes. */
+function runningCluster(
+  data: string,
+  existing: PodObject | null,
+  secretToken: string | null,
+  secretAnnotations: Record<string, string> = {},
+  podLog = 'Container started\nsolera-target aarch64\n',
+) {
+  let current = existing
+  const calls: string[] = []
+  const runners = fakePodRunners((spec) => {
+    const script = [spec.command, ...spec.args].join(' ')
+    if (script.includes('getent passwd')) return { stdout: 'node:x:1000:1000::/home/node:/bin/bash\n', code: 0 }
+    if (script.includes('-lc env')) return { stdout: 'PATH=/usr/bin\nHOME=/home/node\n', code: 0 }
+    return { code: 0 }
+  })
+  const nodes: string[] = []
+  const ready = (body: PodObject): PodObject => ({ ...body, metadata: { ...body.metadata, uid: 'uid-1' }, status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] } })
+  const api = {
+    text: async (path: string) => {
+      calls.push(`GET ${path}`)
+      return podLog
+    },
+    request: async (method: string, path: string, body?: unknown) => {
+      calls.push(`${method} ${path}`)
+      if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
+      if (path.includes('/secrets/') && method === 'GET') {
+        return secretToken
+          ? { metadata: { annotations: secretAnnotations }, data: { 'boot.json': Buffer.from(JSON.stringify({ token: secretToken })).toString('base64') } }
+          : null
+      }
+      if (path.includes('/secrets')) return null
+      if (method === 'POST') return (current = ready(body as PodObject))
+      if (method === 'DELETE') return (current = null)
+      return current
+    },
+  } as unknown as KubeApi
+  const workspaceDir = join(data, 'workspace')
+  mkdirSync(join(workspaceDir, 'shop'), { recursive: true })
+  const pods = new PodEnvironments(
+    api,
+    { ...POD_SETTINGS, workspaceDir, defaultImage: 'solera:1-workstation' },
+    {
+      data,
+      containerAgents: join(data, 'container-agents'),
+      containerHomes: join(data, 'container-homes'),
+      worktrees: join(data, 'worktrees'),
+      memory: join(data, 'memory'),
+      attachments: join(data, 'attachments'),
+      skillLibrary: join(data, 'skill-library'),
+      devcontainers: join(data, 'devcontainers'),
+    } as Paths,
+    () => [],
+  )
+  pods.deleteTimeoutMs = 0
+  pods.useRunnerHosts(runners.hosts, {
+    ...runners.bundle,
+    ensureNode: async (target) => {
+      nodes.push(`${target.arch}${target.musl ? '-musl' : ''}`)
+      return runners.bundle.ensureNode(target)
+    },
+  })
+  return { pods, calls, runners, nodes, project: { id: 'p1', workspacePath: join(workspaceDir, 'shop') } }
+}
+
+test("un pod qui tourne garde son hôte : le serveur reprend le jeton de son Secret, et lui apporte le Node de sa cible (#652)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
+  try {
+    const name = podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), 'p1')
+    const existing: PodObject = {
+      metadata: { name },
+      spec: { containers: [{ name: 'dev' }], volumes: [{ name: 'solera-runner', secret: { secretName: name } }] },
+      status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] },
+    }
+    const { pods, calls, runners, nodes, project } = runningCluster(data, existing, 'solera_runner_kept')
+    await pods.prepare(project, { cwd: project.workspacePath }, false)
+    assert.deepEqual(runners.provisioned, [{ key: `pod:${name}`, token: 'solera_runner_kept' }])
+    assert.ok(!calls.some((call) => call.startsWith('POST') || call.startsWith('DELETE')), calls.join('\n'))
+    // La cible vient de la sortie du conteneur, pas d'un `exec`.
+    assert.deepEqual(nodes, ['arm64'])
+    // Les sondes passent par l'hôte du pod.
+    assert.ok(runners.spawned.length > 0 && runners.spawned.every((call) => call.key === `pod:${name}`))
+    assert.equal(pods.provider('p1').runnerHost, `pod:${name}`)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
 /** Un `PodEnvironments` dont le namespace porte les pods `listed`, et qui note ses suppressions. */
 function idlePods(data: string, listed: () => PodObject[], idleMinutes: number, settings: Partial<PodSettings> = {}, services: string[] = []) {
   const deleted: string[] = []
   const api = {
     request: async (method: string, path: string) => {
-      if (method === 'DELETE') deleted.push(path.split('/').pop()!)
+      // Les pods seuls : le Secret de son hôte part avec lui, sous le même nom.
+      if (method === 'DELETE' && path.includes('/pods/')) deleted.push(path.split('/').pop()!)
       if (method === 'GET' && path.includes('/services/')) return services.includes(path.split('/').pop()!) ? { metadata: { name: path.split('/').pop() } } : null
       // Un pod supprimé n'est plus listé.
       if (method === 'GET' && path.includes('/pods?')) return { items: listed().filter((pod) => !deleted.includes(pod.metadata.name)) }
@@ -603,6 +634,37 @@ test("un pod de projet dont rien ne se sert s'arrête au bout du délai, et Serv
   }
 })
 
+test("un pod sans hôte, démarré par un Solera d'avant #652, est recréé avec son Secret et un jeton neuf", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
+  try {
+    const name = podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), 'p1')
+    const legacy: PodObject = {
+      metadata: { name },
+      spec: { containers: [{ name: 'dev' }] },
+      status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] },
+    }
+    const { pods, calls, runners, project } = runningCluster(data, legacy, null)
+    const lines: string[] = []
+    await pods.prepare(project, { cwd: project.workspacePath, onLog: (line) => lines.push(line) }, false)
+    assert.ok(lines.some((line) => line.includes('has no runner host')))
+    const writes = calls.filter((call) => !call.startsWith('GET'))
+    assert.deepEqual(writes, [
+      `DELETE /api/v1/namespaces/solera-envs/pods/${name}`,
+      `DELETE /api/v1/namespaces/solera-envs/secrets/${name}`,
+      `DELETE /api/v1/namespaces/solera-envs/secrets/${name}`,
+      'POST /api/v1/namespaces/solera-envs/secrets',
+      'POST /api/v1/namespaces/solera-envs/pods',
+      `PATCH /api/v1/namespaces/solera-envs/secrets/${name}`,
+      // La cible lue dans le journal, notée sur le Secret.
+      `PATCH /api/v1/namespaces/solera-envs/secrets/${name}`,
+    ])
+    assert.deepEqual(runners.provisioned, [{ key: `pod:${name}`, token: undefined }])
+    assert.deepEqual(runners.retired, [`pod:${name}`])
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
 test("sans délai réglé, aucun pod ne s'arrête de lui-même (#741)", async () => {
   const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
   try {
@@ -614,6 +676,24 @@ test("sans délai réglé, aucun pod ne s'arrête de lui-même (#741)", async ()
     assert.deepEqual(await pods.sweepIdle(() => false), [])
     assert.deepEqual(fixture.deleted, [])
     assert.deepEqual(pods.idleStatus('p1'), { stopsAt: null, stoppedAt: null })
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("la cible d'un pod se note sur son Secret, et un serveur redémarré la relit là quand le journal a tourné (#652)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
+  try {
+    const name = podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), 'p1')
+    const existing: PodObject = {
+      metadata: { name },
+      spec: { containers: [{ name: 'dev' }], volumes: [{ name: 'solera-runner', secret: { secretName: name } }] },
+      status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] },
+    }
+    const { pods, calls, nodes, project } = runningCluster(data, existing, 'solera_runner_kept', { 'solera.dev/target': 'x64-musl' }, '… rotated host output …\n')
+    await pods.prepare(project, { cwd: project.workspacePath }, false)
+    assert.deepEqual(nodes, ['x64-musl'])
+    assert.ok(!calls.some((call) => call.includes('/log')), 'le journal n’est pas relu')
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
@@ -632,6 +712,192 @@ test("un pod retrouvé dont l'aperçu ne se suit pas encore n'est pas arrêté t
     await new Promise((resolve) => setTimeout(resolve, 60))
     assert.deepEqual(await sweep(), ['p2'])
     assert.deepEqual(deleted, [name('p2')])
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("avant de relancer l'hôte, le lanceur tue ce qu'un hôte mort a laissé, même ce qui ignore SIGTERM (#416)", async () => {
+  // Le lanceur balaie le conteneur (`-1`) avant chaque relance ; ici, le groupe d'un faux hôte.
+  assert.match(RUNNER_LAUNCHER, /wait "\$child" 2>\/dev\/null; child=\n\s+\( set -- -1; /)
+  const orphan = spawn('/bin/sh', ['-c', 'trap "" TERM HUP; sleep 30 & sleep 30 & wait'], { detached: true, stdio: 'ignore' })
+  const pgid = orphan.pid!
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const alive = () => {
+    try {
+      process.kill(-pgid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  assert.equal(alive(), true)
+  const started = Date.now()
+  const result = spawnSync('/bin/sh', ['-c', RUNNER_SWEEP, 'sweep', `-${pgid}`], { timeout: 10_000 })
+  assert.equal(result.status, 0)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(alive(), false, 'le groupe entier, SIGKILL après le délai')
+  assert.ok(Date.now() - started >= 2_500, 'TERM ignoré : KILL au bout de trois secondes')
+  // Rien à tuer : le balayage sort tout de suite, sans erreur.
+  assert.equal(spawnSync('/bin/sh', ['-c', RUNNER_SWEEP, 'sweep', `-${pgid}`]).status, 0)
+})
+
+test("le pod joue postStartCommand une fois, et les commandes de création une fois par worktree tant que leurs entrées ne changent pas (#742)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-lifecycle-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const workspacePath = join(workspaceDir, 'shop')
+    const other = join(data, 'worktrees', 'p1', 'feat')
+    mkdirSync(join(workspacePath, '.devcontainer'), { recursive: true })
+    mkdirSync(other, { recursive: true })
+    writeFileSync(
+      join(workspacePath, '.devcontainer', 'devcontainer.json'),
+      JSON.stringify({ image: 'node:22', onCreateCommand: ['make', 'setup'], postCreateCommand: 'pnpm install', postStartCommand: 'echo started' }),
+    )
+    let exists = true
+    let marker = false
+    let failing: string | null = null
+    const created: PodObject[] = []
+    const ran: string[] = []
+    // Le pod tel que Solera l'a créé : son Secret monté, que le prochain `prepare` relit.
+    const ready = (): PodObject => {
+      const body = created.at(-1)
+      return {
+        ...body,
+        metadata: { ...(body?.metadata ?? { name: 'pod' }), uid: 'u1' },
+        status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, imageID: 'docker.io/library/node@sha256:abc' }] },
+      }
+    }
+    let secret: { metadata: unknown; data: Record<string, string> } | null = null
+    // Tout passe par l'hôte du pod (#652) : la commande, son dossier, sa sortie.
+    const runners = fakePodRunners((spec) => {
+      const argv = [spec.command, ...spec.args]
+      const script = argv[2] ?? ''
+      if (script.includes('getent passwd')) return { stdout: 'node:x:1000:1000::/home/node:/bin/bash\n', code: 0 }
+      if (argv[1] === '-lc') return { stdout: 'PATH=/usr/bin\n', code: 0 }
+      if (script === 'test -e "$0"') return { code: marker ? 0 : 1 }
+      if (script === ': >"$0"') {
+        marker = true
+        return { code: 0 }
+      }
+      const line = `${spec.cwd}: ${argv.join(' ')}`
+      ran.push(line)
+      return { stdout: `ran ${line}\n`, code: failing && line.includes(failing) ? 1 : 0 }
+    })
+    const api = {
+      text: async () => POD_LOG,
+      request: async (method: string, path: string, body?: unknown) => {
+        if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
+        if (path.includes('/secrets')) {
+          if (method === 'POST') {
+            const posted = body as { metadata: unknown; stringData: Record<string, string> }
+            secret = { metadata: posted.metadata, data: Object.fromEntries(Object.entries(posted.stringData).map(([k, v]) => [k, Buffer.from(v).toString('base64')])) }
+          }
+          if (method === 'DELETE') secret = null
+          return method === 'GET' ? secret : null
+        }
+        if (method === 'DELETE') exists = false
+        if (method === 'POST') {
+          created.push(body as PodObject)
+          exists = true
+          marker = false
+        }
+        if (method === 'GET' && path.includes('/events')) return { items: [] }
+        return method === 'GET' && exists ? ready() : null
+      },
+    } as unknown as KubeApi
+    const pods = new PodEnvironments(
+      api,
+      { ...POD_SETTINGS, workspaceDir },
+      {
+        data,
+        containerAgents: join(data, 'container-agents'),
+        containerHomes: join(data, 'container-homes'),
+        worktrees: join(data, 'worktrees'),
+        memory: join(data, 'memory'),
+        attachments: join(data, 'attachments'),
+        skillLibrary: join(data, 'skill-library'),
+        devcontainerTrust: join(data, 'devcontainer-trust'),
+      } as Paths,
+      () => [],
+    )
+    pods.deleteTimeoutMs = 0
+    pods.useRunnerHosts(runners.hosts, runners.bundle)
+    const project = { id: 'p1', workspacePath }
+    assert.ok(await pods.trust.trust(project, pods.trust.state(project)!.hash, 'alice'))
+    const steps: string[] = []
+    const warnings: string[] = []
+    const onLog = Object.assign(() => undefined, {
+      step: (step: string, detail?: string) => void steps.push(`${step}${detail ? `:${detail}` : ''}`),
+      warn: (message: string) => void warnings.push(message),
+    })
+
+    // L'ordre du CLI : les commandes de création, puis postStartCommand ; en échec, il
+    // avertit sans refuser la session, et ne se rejoue pas.
+    failing = 'echo started'
+    await pods.prepare(project, { cwd: workspacePath, onLog }, false)
+    failing = null
+    assert.deepEqual(ran, [`${workspacePath}: make setup`, `${workspacePath}: /bin/bash -c pnpm install`, `${workspacePath}: /bin/bash -c echo started`])
+    assert.deepEqual(steps.filter((step) => step.startsWith('lifecycle')), ['lifecycle:onCreateCommand', 'lifecycle:postCreateCommand', 'lifecycle:postStartCommand'])
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0]!, /postStartCommand/)
+
+    // Une seconde session dans le même worktree ne rejoue rien, et le dit.
+    ran.length = 0
+    steps.length = 0
+    await pods.prepare(project, { cwd: workspacePath, onLog }, false)
+    assert.deepEqual(ran, [])
+    assert.deepEqual(steps.filter((step) => step.startsWith('lifecycle')), ['lifecycle:cached'])
+
+    // Un autre worktree a les siennes ; un fichier de verrouillage changé les rejoue.
+    await pods.prepare(project, { cwd: other }, false)
+    assert.deepEqual(ran, [`${other}: make setup`, `${other}: /bin/bash -c pnpm install`])
+    ran.length = 0
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Un worktree supprimé puis recréé au même chemin, même lockfile, n'a plus ses dépendances.
+    ran.length = 0
+    rmSync(other, { recursive: true })
+    mkdirSync(other)
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Un serveur qui retrouve le pod ne rejoue pas postStartCommand.
+    ran.length = 0
+    pods.forget('p1')
+    await pods.prepare(project, { cwd: workspacePath }, false)
+    assert.deepEqual(ran, [])
+
+    // Une commande en échec refuse la session, et se rejoue à la suivante.
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9\nchanged: 1')
+    failing = 'pnpm install'
+    await assert.rejects(pods.prepare(project, { cwd: other }, false), (err: unknown) => err instanceof ContainerRefusal && /postCreateCommand/.test(err.message))
+    failing = null
+    ran.length = 0
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Reconstruire efface le cache : tout se rejoue, postStartCommand compris sur le pod neuf, à la première session.
+    const cache = join(data, 'service-data', 'p1', '.devcontainer-cache')
+    assert.ok(existsSync(join(cache, 'stamps')))
+    assert.equal(pods.hasServiceData('p1'), false, "le cache des commandes n'est pas une donnée des services")
+    ran.length = 0
+    await pods.restart(project)
+    assert.equal(existsSync(join(cache, 'stamps')), false)
+    assert.deepEqual(ran, [])
+    await pods.prepare(project, { cwd: workspacePath }, false)
+    assert.equal(ran.length, 3)
+    assert.equal(ran[2], `${workspacePath}: /bin/bash -c echo started`)
+
+    // Le pod monte le cache des paquets et y mène npm, sans toucher à XDG_CACHE_HOME.
+    const dev = (created[0] as unknown as { spec: { containers: { env: { name: string; value: string }[]; volumeMounts: { subPath?: string }[] }[] } }).spec.containers[0]!
+    assert.ok(dev.volumeMounts.some((mount) => mount.subPath === 'service-data/p1/.devcontainer-cache/packages'))
+    assert.ok(!dev.volumeMounts.some((mount) => mount.subPath?.endsWith('stamps')))
+    assert.deepEqual(dev.env.find((entry) => entry.name === 'npm_config_cache')?.value, join(cache, 'packages', 'npm'))
+    assert.ok(!dev.env.some((entry) => entry.name === 'XDG_CACHE_HOME'))
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

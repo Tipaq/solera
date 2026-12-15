@@ -15,7 +15,7 @@ import { ActionRunner } from './actions/actions.js'
 import { CommandScheduler } from './actions/scheduled.js'
 import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
-import { listenForAgents } from './http/agent-listener.js'
+import { listenForAgents, listenForRunners } from './http/agent-listener.js'
 import { registerServerMetrics } from './metrics/collect.js'
 import { runnerHostLogLinesDropped } from './runner-hosts/log-intake.js'
 import { listenForMetrics } from './metrics/listener.js'
@@ -64,11 +64,11 @@ import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.j
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
-import { DevcontainerEnvironment } from './environments/devcontainer/environment.js'
 import { PodEnvironment } from './environments/kubernetes/environment.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
-import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
+import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
+import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
 import { soleraUrlForAgents } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
@@ -122,20 +122,30 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
-  // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
-  if (config.runners.host) {
-    sessions.setRunnerHosts(new RunnerHosts({
-      db,
-      journal: log,
-      // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal,
-      // et non par `agentUrl`, qui peut désigner le port des agents, sans WebSocket (#716).
-      connectUrl: () => runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
-      launch: detachedLauncher(config.paths.runnerHosts),
-      spoolDir: join(config.paths.runnerHosts, 'spool'),
-      orphanMs: config.runners.orphanHours * 3_600_000,
-      log: (line) => console.info(`[runner-hosts] ${line}`),
-    }))
-  }
+  // Les runners hors du serveur (ADR 0006) : ceux de la machine si la configuration le
+  // demande ; ceux des pods (#652) et des dev containers (#653) toujours, l'hôte y portant
+  // tous leurs processus.
+  const containerHosts = sessions.environments.devcontainers?.runnerHosts ?? null
+  const runnerHosts = new RunnerHosts({
+    db,
+    journal: log,
+    ...runnerHostRouting({
+      machineUrl: runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
+      launchMachine: detachedLauncher(config.paths.runnerHosts),
+      podUrl: sessions.environments.pods?.runnerUrl ?? null,
+      containers: containerHosts && {
+        handles: (key) => ContainerRunnerHosts.handles(key),
+        connectUrl: (key) => containerHosts.connectUrl(key),
+        launch: (key, boot) => containerHosts.launch(key, boot),
+        alive: (key) => containerHosts.alive(key),
+      },
+    }),
+    spoolDir: join(config.paths.runnerHosts, 'spool'),
+    orphanMs: config.runners.orphanHours * 3_600_000,
+    log: (line) => console.info(`[runner-hosts] ${line}`),
+  })
+  sessions.setRunnerHosts(runnerHosts)
+  sessions.environments.devcontainers?.useRunnerHosts(runnerHosts)
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
@@ -152,8 +162,8 @@ async function main(): Promise<void> {
   if (!sessions.environments.pods) {
     sessions.environments.devcontainers?.stopWhenIdle(
       (containerId) =>
-        sessions.liveEnvironments().some((session) => DevcontainerEnvironment.runsIn(session.environment, containerId)) ||
-        terminals.live().some((terminal) => DevcontainerEnvironment.runsIn(terminal.environment, containerId)),
+        sessions.liveEnvironments().some((session) => HostedDevcontainer.runsIn(session.environment, containerId)) ||
+        terminals.live().some((terminal) => HostedDevcontainer.runsIn(terminal.environment, containerId)),
       () => db.select({ id: projects.id, workspacePath: projects.workspacePath }).from(projects).all(),
     )
   }
@@ -178,7 +188,8 @@ async function main(): Promise<void> {
     }
   }
   const recovered = sessions.recoverInterrupted()
-  const webhooks = new WebhookService(db, log, config.server.publicUrl)
+  await sessions.prepareReclaimed()
+  const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
   // Une demande sans réponse dans une session seule est refusée au bout du délai, et le
   // run s'arrête (D15, #687) ; les tâches de l'API y gardent l'échéance de leur appelant.
   const replyTimeouts = new ReplyTimeouts(db, log, sessions)
@@ -355,6 +366,7 @@ async function main(): Promise<void> {
         sessions.environments.devcontainers?.credentials,
       ])
     : null
+  const runnerServer = config.server.runnerPort ? await listenForRunners(app, config.server.host, config.server.runnerPort) : null
   let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
   if (config.server.metricsPort) {
     const pods = sessions.environments.pods
@@ -422,6 +434,7 @@ async function main(): Promise<void> {
     await terminals.shutdown()
     storybooks.shutdown()
     agentServer?.close()
+    runnerServer?.close()
     metricsServer?.close()
     await app.close()
     // Les derniers fragments de flux encore en tampon, avant que la base se ferme.
