@@ -68,7 +68,7 @@ import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
 import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
 import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
-import { soleraUrlForAgents } from './instance/agent-url.js'
+import { soleraUrlOnMachine } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     db,
     journal: log,
     ...runnerHostRouting({
-      machineUrl: runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
+      machineUrl: runnerConnectUrl(soleraUrlOnMachine(config.server)),
       launchMachine: detachedLauncher(config.paths.runnerHosts),
       podUrl: sessions.environments.pods?.runnerUrl ?? null,
       containers: containerHosts && {

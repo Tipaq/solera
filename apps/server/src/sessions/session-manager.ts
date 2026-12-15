@@ -41,7 +41,7 @@ import { copyTranscript } from '../agents/claude/transcript.js'
 import { claudeTranscripts, containerClaudeHome } from '../agents/claude/transcript-home.js'
 import { builtinMcpEnabled, builtinMcpServer } from '../agents/mcp-builtin.js'
 import { McpSessionTokens } from '../agents/mcp-session-tokens.js'
-import { soleraUrlForAgents } from '../instance/agent-url.js'
+import { soleraUrlForAgents, soleraUrlOnMachine } from '../instance/agent-url.js'
 import { sessionReferenceContext } from '../conversations/references.js'
 import { projectOverview } from '../agents/overview.js'
 import { instructionsAppendix, resolveInstructionsMode } from '../instructions/store.js'
@@ -1374,7 +1374,7 @@ export class SessionManager {
     const { server } = this.config
     const mcp = this.environments.pods
       ? { host: '127.0.0.1', port: server.agentPort || server.port }
-      : endpointOf(soleraUrlForAgents(server))
+      : endpointOf(soleraUrlOnMachine(server))
     return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
   }
 
@@ -1597,8 +1597,13 @@ export class SessionManager {
           designSystemState:
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
         })
-        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte.
-        const baseUrl = launcher.environment.urlOfHost(soleraUrlForAgents(this.config.server))
+        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte. Scellée sur
+        // l'hôte, la session le joint par l'adresse que sa portée ouvre (`confinedScope`).
+        const { toolchain, profile } = launcher.environment.environment
+        const sealedHere = toolchain === 'machine' && profile === 'sealed'
+        const baseUrl = launcher.environment.urlOfHost(
+          sealedHere ? soleraUrlOnMachine(this.config.server) : soleraUrlForAgents(this.config.server),
+        )
         const builtin = builtinMcpServer({ baseUrl, token })
         return { ...resolved, servers: [...resolved.servers, builtin] }
       },

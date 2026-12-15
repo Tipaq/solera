@@ -251,3 +251,23 @@ test('srt, sealed pour de vrai (#412) : la passerelle de jetons passe par le pro
   const direct = await environment.exec({ command: 'sh', args: ['-c', `curl -s -o /dev/null -w '%{http_code}' ${upstream.origin}/v1/messages`], cwd: base, timeoutMs: 20_000 })
   assert.equal(direct.stdout.trim(), '403')
 })
+
+test('sealed (#746) : un jeton changé depuis le scellement est refusé avec son code, le proxy ne tenant pas le port de sa passerelle', async (t) => {
+  const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-changed-')))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const dataDir = await mkdtemp(join(tmpdir(), 'solera-sealed-ca-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const masked: MaskedCredential[] = [
+    { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: 'http://127.0.0.1:9', sentinelPrefix: 'sk-ant-oat01-' },
+  ]
+  const policy = { agent: 'claude' as const, mcp: { host: '127.0.0.1', port: 7517 } }
+  // Le refus tombe avant que srt ne compose quoi que ce soit : ni bwrap ni socat n'y servent.
+  const environment = new ConfinedEnvironment(linuxBackend, { ...workspaceScope(base), masked }, undefined, { policy, ca: sealedCa(dataDir), socat: '/usr/bin/socat' })
+  t.after(() => environment.close())
+  await environment.open!()
+  await environment.seal!({ CLAUDE_CODE_OAUTH_TOKEN: REAL })
+  await assert.rejects(
+    environment.exec({ command: 'true', args: [], cwd: base, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-un-autre-jeton' }, timeoutMs: 5_000 }),
+    (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'sealed_credential_changed',
+  )
+})

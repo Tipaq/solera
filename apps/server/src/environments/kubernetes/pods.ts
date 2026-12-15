@@ -539,7 +539,7 @@ export class PodEnvironments implements ProjectContainers {
     const solera = sealed?.solera
     if (!sealed || !solera) {
       throw new ContainerRefusal(
-        'sealed_not_enforced',
+        'sealed_unavailable',
         'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts and the runner host port, service.runnerPort, in the chart).',
       )
     }

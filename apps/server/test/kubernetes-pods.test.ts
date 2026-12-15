@@ -902,3 +902,10 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
     rmSync(data, { recursive: true, force: true })
   }
 })
+
+test("sceller un pod sans les réglages sealed du chart : sealed_unavailable, pas un CNI accusé à tort (#746)", async () => {
+  const api = { request: async () => null } as unknown as KubeApi
+  const pods = new PodEnvironments(api, { ...POD_SETTINGS, sealed: null }, { data: tmpdir() } as Paths, () => [])
+  const launcher = (pods as unknown as { ephemeralLauncher: { seal(podName: string, port: number): Promise<void> } }).ephemeralLauncher
+  await assert.rejects(launcher.seal('solera-confined-x', 7600), (err: unknown) => err instanceof ContainerRefusal && err.code === 'sealed_unavailable')
+})
