@@ -238,4 +238,3 @@ export const manageActionsTool = defineTool({
 })
 
 export const ACTION_TOOLS = [manageActionsTool, asLegacy(listActionsTool), asLegacy(registerActionTool), runActionTool]
-
