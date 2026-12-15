@@ -9,7 +9,7 @@
 # trixie, il réclamerait `__isoc23_strtol`, absent de bookworm.
 
 # ---- git : celui de bookworm (2.39) fait sauter des tests (#390) ----
-FROM node:22-bookworm AS git
+FROM node:26-bookworm AS git
 ARG GIT_VERSION=2.56.1
 ARG GIT_SHA256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
 RUN apt-get update \
@@ -26,7 +26,7 @@ RUN curl -fsSLo /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/sc
 # ---- le dev container ----
 # L'image complète, pas slim : node-pty et better-sqlite3 compilent par node-gyp
 # (python3, make, g++ y sont déjà).
-FROM node:22-bookworm
+FROM node:26-bookworm
 COPY --from=git /out/usr/local /usr/local
 
 # gh, comme dans l'image « workstation » ; fontconfig et des polices, sans quoi les
