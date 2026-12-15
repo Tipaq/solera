@@ -167,7 +167,9 @@ API sur la boucle locale :
   puis l'inférence et le titre de session par `POST /v1/responses`, en
   `Authorization: Bearer`. Aucun WebSocket.
 - `GROK_XAI_API_BASE_URL=<url>/v1` y mène toutes ces requêtes, plus un `GET /` sans
-  identifiant, et plus rien ne part vers `api.x.ai`. `GROK_MODELS_BASE_URL` ne suffit pas :
+  identifiant, à l'origine de l'URL et non sous son chemin, et plus rien ne part vers
+  `api.x.ai`. Un 404 ne l'arrête pas : les passerelles de jetons ne relaient pas la racine,
+  et dans un pod ce `GET /` tombe sur le 404 du port des agents (#748). `GROK_MODELS_BASE_URL` ne suffit pas :
   le titre part encore vers `api.x.ai`, et l'inférence passe en `/chat/completions`.
 - `auth.json` est une table par émetteur. Une clé d'API s'y range sous `xai::api_key` :
   `{"key": "xai-…", "auth_mode": "api_key", "create_time": "…", "user_id": ""}`, que Grok
