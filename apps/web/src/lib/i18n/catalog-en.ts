@@ -2381,7 +2381,6 @@ export const en = {
   'projectActivity.pr.review.reviewing': "Solera review in progress",
   'projectActivity.pr.review.changes': "Solera review: changes requested",
   'projectActivity.pr.review.approved': "Solera review: approved",
-  'projectActivity.pr.review.escalated': "Solera review: needs your call",
   'projectActivity.pr.review.mergeFailed': "Solera review: merge failed",
   'card.state.todo': 'To do',
   'card.state.blocked': 'Blocked',

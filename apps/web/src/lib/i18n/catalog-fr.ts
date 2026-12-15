@@ -2377,7 +2377,6 @@ export const fr: Catalog = {
   'projectActivity.pr.review.reviewing': "Revue de Solera en cours",
   'projectActivity.pr.review.changes': "Revue de Solera : corrections demandées",
   'projectActivity.pr.review.approved': "Revue de Solera : approuvée",
-  'projectActivity.pr.review.escalated': "Revue de Solera : à trancher",
   'projectActivity.pr.review.mergeFailed': "Revue de Solera : fusion en échec",
   'card.state.todo': 'À faire',
   'card.state.blocked': 'Bloquée',

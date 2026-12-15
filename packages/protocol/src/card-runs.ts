@@ -77,9 +77,8 @@ export const CARD_RUN_BUSY_STATUSES: readonly CardRunCardStatus[] = ['launching'
  *
  * `to_clarify` : « à préciser », la session attend des réponses ; `awaiting_input` : une
  * permission ou une question du CLI ; `error`, `interrupted` : la session s'est arrêtée ;
- * `idle` : au repos sans PR signalée ; `escalated` : la revue a atteint son plafond ;
- * `merge_failed` : la fusion dans la branche du jalon a échoué ; `review_closed` : la
- * revue est close sans fusion.
+ * `idle` : au repos sans PR signalée ; `merge_failed` : la fusion dans la branche de la carte mère a échoué ;
+ * `review_closed` : la revue est close sans fusion.
  */
 export const cardRunBlockReasonSchema = z.enum([
   'to_clarify',
@@ -87,7 +86,6 @@ export const cardRunBlockReasonSchema = z.enum([
   'error',
   'interrupted',
   'idle',
-  'escalated',
   'merge_failed',
   'review_closed',
 ])

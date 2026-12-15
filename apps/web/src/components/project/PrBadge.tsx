@@ -22,7 +22,6 @@ const REVIEW: Partial<Record<NonNullable<ProjectPullRequestDto['review']>, Messa
   changes: 'projectActivity.pr.review.changes',
   approved: 'projectActivity.pr.review.approved',
   to_merge: 'projectActivity.pr.review.approved',
-  escalated: 'projectActivity.pr.review.escalated',
   merge_failed: 'projectActivity.pr.review.mergeFailed',
 }
 
