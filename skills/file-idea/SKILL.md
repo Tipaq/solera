@@ -57,16 +57,16 @@ corriger d'un mot : « Petite tâche : une PR suffit, rien ne la bloque. »
 
 - **Déjà là** — cite la carte (`#N`) et ce qui la distingue de l'idée, s'il y a
   quelque chose. Demande s'il faut la compléter ; ne crée rien.
-- **Petite tâche** — `propose_cards` avec une carte, `parent: 0`.
-- **Étape d'une carte** — `propose_cards` avec `parent: <la carte>`, et `blocked_by`
+- **Petite tâche** — `write_cards` (`type: "draft"`) avec une carte, `parent: 0`.
+- **Étape d'une carte** — `write_cards` (`type: "draft"`) avec `parent: <la carte>`, et `blocked_by`
   vers ses autres étapes dont elle a besoin.
 - **Carte avec étapes** — si la cible, le périmètre et ce qui est hors champ sont clairs,
-  `propose_cards` avec `new_parent` et ses étapes, reliées par `after`. Sinon, pose
+  `write_cards` (`type: "draft"`) avec `new_parent` et ses étapes, reliées par `after`. Sinon, pose
   d'abord **deux à quatre questions** (la cible, ce qui est hors champ, l'ordre,
   l'échéance s'il en a une), puis propose.
 - **Trop flou** — une à trois questions, pas de brouillon.
 
-Toujours `propose_cards`, jamais `create_card` : c'est son clic qui crée. Les
+Toujours `write_cards` (`type: "draft"`), jamais `write_cards` `type: "create"` : c'est son clic qui crée. Les
 descriptions se lisent sans cette session. Cite les cartes proches dans `related`. Pas
 d'échéance qu'il n'a pas donnée.
 

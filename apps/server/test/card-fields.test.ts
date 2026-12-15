@@ -265,8 +265,7 @@ test('à préciser au lancement : la carte reste « à faire », et le briefing 
   }).run()
 
   // Une carte neuve : clarifier avant le code, en lisant le code d'abord.
-  assert.match(briefing(), /Avant d'écrire du code, lis la carte puis le code qu'elle concerne/)
-  assert.match(briefing(), /termine ton tour sans écrire de code/)
+  assert.match(briefing(), /Avant d'écrire du code, suis le skill `work-on-card`/)
 
   // Relancée après les questions : le lancement ne l'efface pas, le briefing le dit.
   await app.inject({ method: 'PATCH', url: `/api/cards/${card.id}`, payload: { toClarify: true } })
@@ -275,12 +274,12 @@ test('à préciser au lancement : la carte reste « à faire », et le briefing 
   assert.equal(after.column, 'todo')
   assert.equal(typeof after.toClarifySince, 'number', 'le lancement ne lève pas l\'état')
   assert.match(briefing(), /« Floue », à préciser\./)
-  assert.match(briefing(), /une session précédente a posé des questions/)
-  assert.doesNotMatch(briefing(), /Avant d'écrire du code, lis la carte/)
+  assert.match(briefing(), /work-on-card/)
+  assert.doesNotMatch(briefing(), /Avant d'écrire du code, suis le skill/)
 
   // En relecture, plus rien à cadrer.
   await app.inject({ method: 'PATCH', url: `/api/cards/${card.id}`, payload: { column: 'review' } })
-  assert.doesNotMatch(briefing(), /Avant d'écrire du code|à préciser »\s*:/)
+  assert.doesNotMatch(briefing(), /work-on-card/)
 
   // Sans les outils de Solera, ni l'une ni l'autre : elles nomment des outils absents.
   await app.inject({ method: 'PATCH', url: `/api/cards/${card.id}`, payload: { column: 'todo' } })
@@ -513,8 +512,6 @@ test('étapes : le briefing demande de juger chacune dès qu’une carte en a d�
   }
   await app.inject({ method: 'PATCH', url: `/api/cards/${done.id}`, payload: { column: 'done' } })
   assert.match(briefing(), /Elle a 1 étape\(s\) ouverte\(s\)/)
-  assert.match(briefing(), /`start_session` et `card`/)
-  assert.match(briefing(), /`column: "done"`/)
 
   // En relecture, plus rien à répartir.
   db.update(cards).set({ column: 'review' }).where(eq(cards.id, card.id)).run()
