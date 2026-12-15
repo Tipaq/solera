@@ -46,7 +46,7 @@
     "@solera/opencode-bindings": "workspace:*",
     "@solera/protocol": "workspace:*",
     "better-sqlite3": "^13.0.3",
-    "croner": "^10.0.1",
+    "croner": "^11.1.0",
     "drizzle-orm": "^0.38.4",
     "fastify": "^5.2.1",
     "fflate": "^0.8.3",
