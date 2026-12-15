@@ -383,7 +383,7 @@ test('sealed (#746) : un jeton changé depuis le scellement est refusé avec son
   ]
   const policy = { agent: 'claude' as const, mcp: { host: '127.0.0.1', port: 7517 } }
   // Un moteur qui lance la commande telle quelle : seul compte ici ce que `wrap` lui donne.
-  const plain: Backend = { name: 'bwrap', coveredRoots: [], deniedRoots: [], wrap: async (_plan, _dirs, launch) => ({ command: launch.command, args: launch.args, detached: false }), done: () => undefined }
+  const plain: Backend = { name: 'bwrap', coveredRoots: [], deniedRoots: [], wrap: async (_plan, _dirs, launch) => ({ command: launch.command, args: launch.args, detached: false, line: '' }), done: () => undefined }
   const environment = new ConfinedEnvironment(plain, { ...workspaceScope(base), masked }, undefined, { policy, ca: sealedCa(dataDir), socat: '/usr/bin/socat' })
   t.after(() => environment.close())
   await environment.open!()

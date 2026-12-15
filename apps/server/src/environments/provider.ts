@@ -23,9 +23,10 @@ import type { StartupLog } from './startup-log.js'
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
   /**
-   * La clé de l'hôte de runner qui porte ses processus (#637) : les runners de ses
-   * sessions y tournent aussi. Absent : ils tournent dans le serveur, ou dans l'hôte de
-   * la machine.
+   * La clé de l'hôte de runner où tournent les runners de ses sessions : celui qui porte
+   * ses processus (#637), ou l'hôte dédié d'une session confinée sur la machine (#732),
+   * dont les autres lancements restent dans le serveur. Absent : ils tournent dans le
+   * serveur, ou dans l'hôte de la machine.
    */
   readonly runnerHost?: string
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */

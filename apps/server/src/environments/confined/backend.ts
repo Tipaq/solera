@@ -62,8 +62,9 @@ export interface Backend {
   /**
    * La commande qui lance `launch` confiné. `extraReadable` : les racines
    * d'installation des exécutables de ce lancement. `detached` : le processus a son
-   * propre groupe, que la fermeture tue en entier. Le home et le tmp privés y sont vus à
-   * leur chemin d'hôte.
+   * propre groupe, que la fermeture tue en entier. `line` : la commande de srt seule,
+   * pour qui la tient sous son propre shell (l'hôte de runner d'une session, #732). Le
+   * home et le tmp privés y sont vus à leur chemin d'hôte.
    */
   wrap(
     plan: ConfinementPlan,
@@ -72,7 +73,7 @@ export interface Backend {
     extraReadable: readonly string[],
     /** Absent : le réseau de l'hôte, partagé (`workspace`). */
     sealed?: SealedLaunch,
-  ): Promise<{ command: string; args: string[]; detached: boolean }>
+  ): Promise<{ command: string; args: string[]; detached: boolean; line: string }>
   /** Après la fin de chaque lancement, réussi ou non. */
   done(): void
 }

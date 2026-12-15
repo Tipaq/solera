@@ -110,7 +110,7 @@ const fakeBackend: Backend = {
   name: 'bwrap',
   coveredRoots: [],
   deniedRoots: [],
-  wrap: async () => ({ command: 'true', args: [], detached: false }),
+  wrap: async () => ({ command: 'true', args: [], detached: false, line: 'true' }),
   done: () => {},
 }
 

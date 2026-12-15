@@ -283,6 +283,7 @@ function srtBackend(name: Backend['name'], systemDirs: () => string[], deniedRoo
       return {
         command: '/bin/sh',
         args: ['-c', `exec ${wrapped}`],
+        line: wrapped,
         // Sous Linux, bwrap tient l'arbre dans son espace de PID et meurt avec son parent.
         // Sous macOS, rien de tel : son propre groupe, que la fermeture tue en entier.
         detached: name === 'seatbelt',

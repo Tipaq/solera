@@ -521,13 +521,18 @@ export class SessionManager {
    * reprise, ou ne se reconstruit plus (projet déplacé, dossier disparu) : l'hôte
    * arrêtera alors le runner.
    */
-  private reclaimRunner(conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner): boolean {
+  private reclaimRunner(
+    conversationId: string,
+    build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner,
+    hostKey?: string,
+  ): boolean {
     if (!this.reclaiming.has(conversationId)) return false
     let conversation: ConversationRow
     let context: RunnerContext
     try {
       conversation = this.loadConversation(conversationId)
-      context = this.buildContext(conversation)
+      // L'hôte d'une session confinée garde ses dossiers privés sous sa clé (#732).
+      context = this.buildContext(conversation, hostKey)
     } catch (err) {
       serverLog().warn({ err, conversationId }, 'sessions : reprise d’un runner impossible')
       return false
@@ -902,14 +907,15 @@ export class SessionManager {
   /** Avant `recoverInterrupted`, qui leur laisse réclamer leurs conversations. */
   setRunnerHosts(hosts: RunnerHosts): void {
     this.runnerHosts = hosts
-    hosts.reclaim = (conversationId, build) => this.reclaimRunner(conversationId, build)
+    hosts.reclaim = (conversationId, build, hostKey) => this.reclaimRunner(conversationId, build, hostKey)
     this.environments.pods?.useRunnerHosts(hosts)
   }
 
   /**
    * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner : celui
-   * qui porte déjà les processus de son environnement (un conteneur, un pod), sinon celui
-   * de la machine pour une session non confinée, si la configuration le demande.
+   * qui porte déjà les processus de son environnement (un conteneur, un pod), celui d'une
+   * session confinée sur la machine (#732), sinon celui de la machine pour une session non
+   * confinée, si la configuration le demande.
    */
   private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
     const adapter = this.registry.adapter(conversation.agent)
@@ -1458,8 +1464,15 @@ export class SessionManager {
    * qui n'est pas forcément celui où l'adaptateur a trouvé le sien. Lève si ce serveur ne
    * sait pas lancer cet environnement : la session refuse de démarrer plutôt que de
    * retomber en silence sur l'hôte.
+   *
+   * `runner` : ce fournisseur portera le runner de la conversation, et non un geste
+   * ponctuel (#732) ; avec la clé de l'hôte qui le porte déjà, à une reprise.
    */
-  private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
+  private sessionCli(
+    conversation: ConversationRow,
+    scope?: ConfinementScope,
+    runner?: { hostKey?: string },
+  ): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
     // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
     // `prepareEnvironment` pour cette conversation seulement.
@@ -1468,6 +1481,7 @@ export class SessionManager {
       scope,
       conversation.projectId,
       this.preparedAgents.get(conversation.id),
+      runner ? { conversationId: conversation.id, ...runner } : undefined,
     )
     // Le moteur qui la lance, gardé sur la conversation (D3) : il peut changer d'un
     // démarrage à l'autre, le profil qu'elle a demandé reste tenu.
@@ -1510,7 +1524,8 @@ export class SessionManager {
     )
   }
 
-  private buildContext(conversation: ConversationRow): RunnerContext {
+  /** `hostKey` : l'hôte de runner qui porte déjà le runner, à sa reprise après un redémarrage. */
+  private buildContext(conversation: ConversationRow, hostKey?: string): RunnerContext {
     const conversationId = conversation.id
     const adapter = this.registry.adapter(conversation.agent)
     const config = parseAgentConfig(conversation.config)
@@ -1589,6 +1604,7 @@ export class SessionManager {
         skillRoots: skillRoots(config),
         prototypesDir,
       }),
+      hostKey ? { hostKey } : {},
     )
 
     return {

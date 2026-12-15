@@ -1,11 +1,13 @@
 import { execFile, spawn as spawnProcess, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
+import type { ConfinedRunnerHosts } from '../../runner-hosts/confined.js'
+import { runnerHostEntry, spawnDetached, type RunnerHostBoot } from '../../runner-hosts/launcher.js'
 import { deferredProcess, type Process, type PtyProcess } from '../process.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SharedAttachment, type SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs, SealedLaunch } from './backend.js'
@@ -17,6 +19,26 @@ import { endpointOf, sealedPolicy, type SealedPolicyInput } from './sealed/polic
 import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
+
+/**
+ * Les dossiers privés d'une session dont l'hôte de runner est dédié (#732) : nommés par
+ * la clé de l'hôte, pour qu'un serveur redémarré retrouve ceux que l'hôte vivant utilise,
+ * et hors du balayage des dossiers d'un serveur mort.
+ */
+const HOSTED_PREFIX = 'solera-confined-runner-'
+
+/** Les variables dont `systemd-run --user` a besoin pour joindre le gestionnaire, retirées avant srt. */
+const USER_MANAGER_VARIABLES = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const
+
+/** Ce qu'il faut à une session pour que son runner tourne dans un hôte à elle (#732). */
+export interface ConfinedHosting {
+  conversationId: string
+  hosts: ConfinedRunnerHosts
+  /** La clé de l'hôte qu'une reprise retrouve après un redémarrage ; absente pour un runner neuf. */
+  key?: string
+  /** Le point d'entrée de l'hôte, `runnerHostEntry()` par défaut ; un test le remplace. */
+  entry?: string
+}
 
 /** Le port de la boucle locale du bac à sable où écoute le relais d'une session `sealed`. */
 const SEALED_RELAY_PORT = 3128
@@ -58,6 +80,16 @@ interface Tracked {
  */
 export class ConfinedEnvironment implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner dédié de la session (#732), lancé sous srt avec la même
+   * configuration de fichiers que ses autres lancements. Absent : le runner tourne dans
+   * le serveur, et ses CLI passent par `spawn`.
+   */
+  readonly runnerHost?: string
+  /** Les CLI que la session a cherchés : son hôte de runner doit pouvoir les lancer. */
+  private readonly binaries = new Set<string>()
+  /** srt a composé la commande de l'hôte : relâché à la fermeture, l'hôte n'étant pas suivi ici. */
+  private hostWrapped = false
   private dirs: PrivateDirs | null = null
   /** Le réseau d'une session `sealed`, une fois ouvert ; null pour `workspace`. */
   private sealedState: SealedState | null = null
@@ -76,8 +108,11 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
     /** Absent : le réseau de l'hôte, partagé (`workspace`). */
     private readonly sealed: SealedNetwork | null = null,
+    /** Absent : le runner tourne dans le serveur. */
+    private readonly hosting: ConfinedHosting | null = null,
   ) {
     this.masked = new MaskedCredentials(scope.masked ?? [])
+    if (hosting) this.runnerHost = hosting.hosts.attach(hosting.conversationId, this, hosting.key)
     this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
     if (sealed) {
       this.open = async () => {
@@ -213,9 +248,53 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     })
   }
 
-  /** La chaîne d'outils est celle de l'hôte : le CLI s'y cherche de la même façon. */
+  /**
+   * La chaîne d'outils est celle de l'hôte : le CLI s'y cherche de la même façon. Avec un
+   * hôte de runner, par son chemin réel, que son bac à sable rend lisible : un lien comme
+   * `agents/bin/claude` vit dans un dossier qu'il ne montre pas.
+   */
   resolveBinary(binary: string, managedDir: string): string | null {
-    return resolveBinary(binary, managedDir)
+    const found = resolveBinary(binary, managedDir)
+    if (!found || !this.runnerHost) return found
+    const real = (found.startsWith('/') && realPathOf(found)) || found
+    this.binaries.add(real)
+    return real
+  }
+
+  /**
+   * Lance l'hôte de runner de la session (#732) dans un bac à sable fait comme ses autres
+   * lancements : la portée de la session, son home et son tmp privés, l'environnement
+   * nettoyé, et lisibles en plus le Node du serveur, le bundle de l'hôte et les CLI que la
+   * session a cherchés. Le réseau est celui de l'hôte (`workspace`) : il joint le serveur
+   * sur sa boucle locale.
+   *
+   * Détaché comme l'hôte de la machine, et pour la même raison : il survit au serveur.
+   * Un shell garde srt pour enfant au lieu de s'effacer devant lui : bwrap meurt avec son
+   * parent, qui ne doit pas être le serveur. Son spool est dans le tmp privé : l'agent
+   * peut l'y lire, mais l'hôte n'est pas de confiance (ADR 0006).
+   */
+  async launchRunnerHost(key: string, boot: RunnerHostBoot, logDir: string): Promise<number | undefined> {
+    const dirs = this.privateDirs()
+    const entry = this.hosting?.entry ?? runnerHostEntry()
+    const wrapped = await this.wrap({ command: process.execPath, args: [entry], cwd: dirs.home }, [...this.binaries])
+    this.hostWrapped = true
+    // `systemd-run --user` joint le gestionnaire par ces variables, que le bac à sable
+    // ne doit pas voir : le shell les retire avant srt.
+    const manager = Object.fromEntries(USER_MANAGER_VARIABLES.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])))
+    // `exit` en dernier : sans lui, le shell pourrait s'effacer devant srt (`exec`).
+    const script = `unset ${USER_MANAGER_VARIABLES.join(' ')}\n${wrapped.line}\nexit $?`
+    return spawnDetached(
+      logDir,
+      key,
+      {
+        ...boot,
+        spoolDir: join(dirs.tmp, '.solera-runner-host'),
+        environment: this.environment,
+        // Les `node_modules` du serveur ne sont pas lisibles : le module du bundle, sous Linux.
+        ...(process.platform === 'linux' ? { bundledPty: true } : {}),
+      },
+      { command: '/bin/sh', args: ['-c', script], env: { ...wrapped.env, ...manager }, cwd: dirs.home },
+    )
   }
 
   /** Les dossiers de travail sont montés à leur propre chemin. */
@@ -251,7 +330,9 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   ): Promise<T[]> {
     return Promise.all(
       attachments.map(async (attachment) => {
-        if (attachment.inlineImage) return attachment
+        // Une image en ligne est lue par le runner : dans le serveur, à son chemin ; dans
+        // l'hôte de la session, sous srt, seulement par une copie dans le tmp privé.
+        if (attachment.inlineImage && !this.runnerHost) return attachment
         const target = join(this.privateDirs().tmp, 'solera-attachments', attachment.id, basename(attachment.filename) || 'file')
         await mkdir(dirname(target), { recursive: true })
         await copyFile(attachment.path, target)
@@ -263,6 +344,9 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    // L'hôte d'abord : il arrête son runner et tout ce que son agent a lancé.
+    const owned = this.runnerHost && this.hosting ? await this.hosting.hosts.detach(this.runnerHost, this) : true
+    if (this.hostWrapped) this.backend.done()
     // L'arbre d'abord, tant que les liens de parenté tiennent : un processus sorti de son
     // groupe par `setsid` (seatbelt) en descend encore. Puis les groupes et les lanceurs.
     const roots = [...this.live].map((tracked) => tracked.pid)
@@ -276,7 +360,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       await state.proxy.close()
     }
     await this.masked.close()
-    if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
+    if (this.dirs && owned) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
     for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
   }
@@ -291,7 +375,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
    * y somme la consommation de tout ce qui en descend.
    */
   pids(): number[] {
-    return [...this.live].map((tracked) => tracked.pid)
+    const host = this.runnerHost && this.hosting ? this.hosting.hosts.pid(this.runnerHost) : null
+    return [...[...this.live].map((tracked) => tracked.pid), ...(host === null ? [] : [host])]
   }
 
   /** Le home et le tmp privés sur l'hôte, ce qu'il écrit hors de ses dossiers de travail. */
@@ -315,7 +400,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return plan
   }
 
-  private async wrap(request: SpawnRequest) {
+  /** `executables` : d'autres exécutables que le lancement doit pouvoir lancer à son tour. */
+  private async wrap(request: SpawnRequest, executables: readonly string[] = []) {
     if (this.closed) throw new Error('This confined environment is closed.')
     if (this.broken) throw new Error(`This confined environment cannot launch anything: ${this.broken}.`)
     if (this.sealed && !this.sealedState) throw new Error('This sealed environment has not been opened.')
@@ -353,7 +439,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.
-    const extraReadable = [request.command, request.args[0] ?? '']
+    const extraReadable = [request.command, request.args[0] ?? '', ...executables]
       .map((path) => executableRoot(path, this.host.home))
       .filter((root): root is string => root !== null)
     // Par son chemin réel : un lien comme `agents/bin/claude` vit dans un dossier que le
@@ -417,6 +503,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   private privateDirs(): PrivateDirs {
     if (this.dirs) return this.dirs
     sweepStalePrivateDirs()
+    if (this.runnerHost) return (this.dirs = this.hostedDirs(this.runnerHost))
     // Le chemin réel : srt compare des chemins réels (`/private/var/…` sous macOS).
     const root = realpathSync(mkdtempSync(join(tmpdir(), `${PRIVATE_PREFIX}${process.pid}-`)))
     const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
@@ -428,6 +515,32 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       symlinkSync(link.target, at)
     }
     this.dirs = dirs
+    return dirs
+  }
+
+  /**
+   * Les dossiers privés d'une session à hôte dédié, à un chemin tiré de la clé de l'hôte :
+   * ceux qu'un hôte encore vivant utilise, après un redémarrage du serveur, sont repris
+   * tels quels. Le tmp est partagé : un chemin qui n'est pas un dossier à nous, privé, est
+   * refusé plutôt que suivi.
+   */
+  private hostedDirs(key: string): PrivateDirs {
+    const path = join(tmpdir(), `${HOSTED_PREFIX}${key.replace(/^confined:/u, '').replaceAll(/[^A-Za-z0-9-]/gu, '-')}`)
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const stats = lstatSync(path)
+    if (!stats.isDirectory() || (process.getuid && stats.uid !== process.getuid()) || (stats.mode & 0o077) !== 0) {
+      throw new Error(`${path} is not a private directory of this user: refusing to use it.`)
+    }
+    const root = realpathSync(path)
+    const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
+    mkdirSync(dirs.home, { recursive: true, mode: 0o700 })
+    mkdirSync(dirs.tmp, { recursive: true, mode: 0o700 })
+    for (const link of this.scope.homeLinks) {
+      const at = join(dirs.home, link.path)
+      if (existsSync(at) || isLink(at)) continue
+      mkdirSync(dirname(at), { recursive: true })
+      symlinkSync(link.target, at)
+    }
     return dirs
   }
 
@@ -456,6 +569,15 @@ function sweepStalePrivateDirs(): void {
     } catch {
       // Un autre utilisateur, ou déjà parti.
     }
+  }
+}
+
+/** Un lien, même cassé. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
   }
 }
 

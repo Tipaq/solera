@@ -42,6 +42,8 @@ import { resolveConversationConfig } from '../src/conversations/config-inheritan
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
+import { claudeMaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { ConfinedRunnerHosts } from '../src/runner-hosts/confined.js'
 import { Environments, podUsersOf } from '../src/environments/environments.js'
 import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
@@ -187,6 +189,23 @@ test("prepare ne lit pas la sonde : une session confinée se prépare avant que 
   assert.throws(() => environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, workspaceScope(dir), 'project'), { code: 'confinement_failed' })
   await environments.assertNativeConfinement(MACHINE_WORKSPACE_ENVIRONMENT, 'project')
   assert.ok(environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, workspaceScope(dir), 'project'))
+})
+
+test("le runner d'une session confinée sur la machine tourne dans un hôte à elle, sauf jeton masqué ou geste ponctuel (#732)", async (t) => {
+  const { db, dir } = await database(t)
+  const environments = new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux')
+  await environments.assertNativeConfinement(MACHINE_WORKSPACE_ENVIRONMENT, 'project')
+  const runnerOf = (scope: ReturnType<typeof workspaceScope>, runner?: { conversationId: string; hostKey?: string }) =>
+    environments.launch(MACHINE_WORKSPACE_ENVIRONMENT, scope, 'project', undefined, runner).provider.runnerHost
+  // Sans hôtes de session confinée (`runners.host` faux, ou serveur sous tsx) : dans le serveur.
+  assert.equal(runnerOf(workspaceScope(dir), { conversationId: 'conv-1' }), undefined)
+  environments.useConfinedRunnerHosts(new ConfinedRunnerHosts(join(dir, 'logs')))
+  assert.match(runnerOf(workspaceScope(dir), { conversationId: 'conv-1' }) ?? '', /^confined:conv-1:/u)
+  assert.equal(runnerOf(workspaceScope(dir), { conversationId: 'conv-1', hostKey: 'confined:conv-1:k' }), 'confined:conv-1:k', 'une reprise garde la clé de son hôte')
+  assert.match(runnerOf(workspaceScope(dir), { conversationId: 'conv-1', hostKey: 'machine' }) ?? '', /^confined:conv-1:/u)
+  assert.equal(runnerOf(workspaceScope(dir)), undefined, 'un fork garde son CLI dans le serveur')
+  const masked = { ...workspaceScope(dir), masked: [claudeMaskedCredential({ CLAUDE_CODE_OAUTH_TOKEN: 't' })!] }
+  assert.equal(runnerOf(masked, { conversationId: 'conv-1' }), undefined, 'la passerelle du jeton ne survit pas au serveur')
 })
 
 test("dans le cluster, toute session a un pod : la machine est refusée, une session confinée a le sien (#312, #408)", async (t) => {

@@ -14,6 +14,7 @@ import {
   type IsolationProfile,
   type Toolchain,
 } from '@solera/protocol'
+import { ConfinedRunnerHosts } from '../runner-hosts/confined.js'
 import { ConfinedEnvironment } from './confined/confined.js'
 import { sealedPolicy } from './confined/sealed/policy.js'
 import type { SealedCa, TrustFiles } from './confined/sealed/proxy.js'
@@ -57,6 +58,12 @@ export function engineOf(row: {
 }): EngineResolutionDto | null {
   if (row.engineId === null || row.engineVersion === null || row.engineGuarantees === null) return null
   return { id: row.engineId, version: row.engineVersion, guarantees: row.engineGuarantees }
+}
+
+/** La conversation dont un fournisseur portera le runner, et l'hôte qui le porte déjà après un redémarrage. */
+export interface RunnerOf {
+  conversationId: string
+  hostKey?: string
 }
 
 /** Une conversation pas encore passée par le résolveur. */
@@ -110,6 +117,17 @@ export class Environments {
 
   /** La dernière réponse de la sonde, que `provider` lit sans relancer d'essai. */
   private native: NativeConfinement | null = null
+
+  /**
+   * Les hôtes de runner des sessions confinées sur la machine (#732), posés au démarrage
+   * quand les runners quittent le serveur (`runners.host`) et que l'hôte est construit.
+   * Null : leurs runners restent dans le serveur.
+   */
+  private confinedHosts: ConfinedRunnerHosts | null = null
+
+  useConfinedRunnerHosts(hosts: ConfinedRunnerHosts): void {
+    this.confinedHosts = hosts
+  }
 
   /**
    * Avant de lancer quoi que ce soit sur un moteur de confinement natif (bwrap, Seatbelt) :
@@ -300,9 +318,16 @@ export class Environments {
     scope?: ConfinementScope,
     projectId?: string | null,
     agent?: ContainerNeed['agent'],
+    /**
+     * La conversation dont ce fournisseur portera le runner : une session confinée sur la
+     * machine le fait alors tourner dans un hôte à elle, si ce serveur en lance (#732), ou
+     * reprend celui de `hostKey` après un redémarrage. Absent : un fournisseur le temps
+     * d'un geste (un fork).
+     */
+    runnerOf?: RunnerOf,
   ): { provider: EnvironmentProvider; engine: Engine } {
     const engine = this.resolve(environment, projectId ?? null, agent ?? null)
-    const provider = this.engineProvider(engine, scope, projectId ?? null, agent)
+    const provider = this.engineProvider(engine, scope, projectId ?? null, agent, runnerOf)
     if (!provider) {
       throw new EnvironmentUnavailableError(
         environment,
@@ -318,6 +343,7 @@ export class Environments {
     scope: ConfinementScope | undefined,
     projectId: string | null,
     agent: ContainerNeed['agent'] | undefined,
+    runnerOf?: RunnerOf,
   ): EnvironmentProvider | null {
     const project = this.containerProjectFor(projectId)
     switch (engine.launcher) {
@@ -328,7 +354,16 @@ export class Environments {
         const native = this.native ?? NOT_PROBED
         const environment: ExecutionEnvironment = { toolchain: 'machine', profile: engine.guarantees.network === 'proxied' ? 'sealed' : 'workspace' }
         if ('unavailable' in native) throw refused(environment, confinementRefusal(native.unavailable))
-        if (engine.guarantees.network === 'open') return new ConfinedEnvironment(native.backend, scope)
+        if (engine.guarantees.network === 'open') {
+          // Un jeton masqué passe par une passerelle du serveur, qui ne survit pas à son
+          // redémarrage : ce runner-là reste dans le serveur, comme celui d'une session `sealed`.
+          const key = runnerOf?.hostKey && ConfinedRunnerHosts.handles(runnerOf.hostKey) ? runnerOf.hostKey : undefined
+          const hosted =
+            runnerOf && this.confinedHosts && !scope.masked?.length
+              ? { conversationId: runnerOf.conversationId, hosts: this.confinedHosts, ...(key ? { key } : {}) }
+              : null
+          return new ConfinedEnvironment(native.backend, scope, undefined, null, hosted)
+        }
         return new ConfinedEnvironment(native.backend, scope, undefined, this.sealedNetwork(environment, scope))
       }
       // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.

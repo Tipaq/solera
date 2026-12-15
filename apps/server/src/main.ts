@@ -67,7 +67,8 @@ import { leaveTheHost } from './environments/kubernetes/leave-host.js'
 import { PodEnvironment } from './environments/kubernetes/environment.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
-import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
+import { detachedLauncher, runnerConnectUrl, runnerHostEntry, runnerHostRouting } from './runner-hosts/launcher.js'
+import { ConfinedRunnerHosts } from './runner-hosts/confined.js'
 import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
 import { machineAddressOf, soleraUrlOnMachine } from './instance/agent-url.js'
 
@@ -129,6 +130,11 @@ async function main(): Promise<void> {
   // demande ; ceux des pods (#652) et des dev containers (#653) toujours, l'hôte y portant
   // tous leurs processus.
   const containerHosts = sessions.environments.devcontainers?.runnerHosts ?? null
+  // Les sessions confinées de la machine ont chacune le leur, sous srt (#732), quand les
+  // runners quittent le serveur et que l'hôte est construit : sous tsx, ses sources et
+  // leurs `node_modules` ne sont pas lisibles d'un bac à sable.
+  const confinedHosts =
+    config.runners.host && runnerHostEntry().endsWith('.js') ? new ConfinedRunnerHosts(config.paths.runnerHosts) : null
   const runnerHosts = new RunnerHosts({
     db,
     journal: log,
@@ -142,6 +148,10 @@ async function main(): Promise<void> {
         launch: (key, boot) => containerHosts.launch(key, boot),
         alive: (key) => containerHosts.alive(key),
       },
+      confined: confinedHosts && {
+        handles: (key) => ConfinedRunnerHosts.handles(key),
+        launch: (key, boot) => confinedHosts.launch(key, boot),
+      },
     }),
     spoolDir: join(config.paths.runnerHosts, 'spool'),
     orphanMs: config.runners.orphanHours * 3_600_000,
@@ -149,6 +159,10 @@ async function main(): Promise<void> {
   })
   sessions.setRunnerHosts(runnerHosts)
   sessions.environments.devcontainers?.useRunnerHosts(runnerHosts)
+  if (confinedHosts) {
+    confinedHosts.useRunnerHosts(runnerHosts)
+    sessions.environments.useConfinedRunnerHosts(confinedHosts)
+  }
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
