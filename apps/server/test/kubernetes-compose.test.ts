@@ -185,11 +185,12 @@ test('Syncwave : les services deviennent des conteneurs restricted du pod, joign
     data: { claim: 'solera-data', mounts: [{ subPath: 'worktrees/p1', mountPath: '/data/worktrees/p1', readOnly: false }] },
     memory: { request: '512Mi', limit: '4Gi' },
     services,
+    runner: { secret: 'solera-env-x', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/x/main.js' },
   }) as { spec: { containers: { name: string }[]; initContainers: unknown[]; hostAliases: unknown; volumes: { name: string }[] } }
   assert.deepEqual(manifest.spec.containers.map((container) => container.name), ['dev', 'svc-postgres', 'svc-redis', 'svc-minio'])
   assert.equal(manifest.spec.initContainers.length, 1)
   assert.deepEqual(manifest.spec.hostAliases, [{ ip: '127.0.0.1', hostnames: ['workspace', 'postgres', 'redis', 'minio'] }])
-  assert.deepEqual(manifest.spec.volumes.map((volume) => volume.name), ['workspace', 'data', 'svc-vol-0', 'svc-vol-1', 'svc-vol-2'])
+  assert.deepEqual(manifest.spec.volumes.map((volume) => volume.name), ['workspace', 'data', 'svc-vol-0', 'svc-vol-1', 'svc-vol-2', 'solera-runner'])
 })
 
 test("un dossier de l'hôte hors du projet, absent, ou dans une copie de session, devient un volume vide ; un volume nommé se partage", () => {
@@ -270,6 +271,7 @@ test('les volumes nommés des services partagés vivent dans solera-data, ceux d
     data: { claim: 'solera-data', mounts: [] },
     memory: { request: '512Mi', limit: '4Gi' },
     services: shared,
+    runner: { secret: 'solera-env-x', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/x/main.js' },
   }) as { spec: { volumes: { name: string; persistentVolumeClaim?: { claimName: string } }[] } }
   assert.deepEqual(manifest.spec.volumes.find((volume) => volume.name === 'data'), { name: 'data', persistentVolumeClaim: { claimName: 'solera-data' } })
 

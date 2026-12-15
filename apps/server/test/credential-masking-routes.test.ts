@@ -149,11 +149,12 @@ async function mainServer(t: TestContext) {
   return { app, routes, origin }
 }
 
-/** Un conteneur de session sur un faux conteneur, qui note les `docker exec` lancés. */
+/** Un conteneur de session sur un faux conteneur, qui note ce qu'il lance. */
 function container(routes: CredentialRoutes | null) {
   const spawned: string[][] = []
   const launcher: EphemeralLauncher = {
-    docker: () => 'docker',
+    // Remplacé par `ready` plus bas : rien ne passe par l'hôte du conteneur.
+    provider: () => ({}) as unknown as ReturnType<EphemeralLauncher['provider']>,
     start: async () =>
       ({
         label: 'l',
@@ -174,7 +175,7 @@ function container(routes: CredentialRoutes | null) {
     remove: async () => undefined,
   }
   const ephemeral = new EphemeralContainer(launcher, { projectId: 'p', plan: { placeholders: [] }, cwd: '/w', masked: MASKED } as unknown as EphemeralSpec, routes)
-  // `docker exec` n'est pas lancé : on lit ce qu'il aurait reçu.
+  // Rien n'est lancé : on lit ce que l'hôte du conteneur aurait reçu.
   ;(ephemeral as unknown as { ready(): unknown }).ready = () => ({
     spawn: (request: SpawnRequest) => {
       spawned.push(Object.entries(request.env ?? {}).map(([key, value]) => `${key}=${value ?? ''}`))

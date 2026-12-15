@@ -51,6 +51,15 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+    # Les hôtes de runner de tous les pods d'environnement, scellés compris (#416) : leur
+    # seule connexion, qui exige le jeton de l'hôte.
+    - ports:
+        - port: runners
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
     # Les proxys des sessions `sealed` (#412), pour leurs seuls pods.
     - ports:
         - port: {{ .Values.environments.sealedProxyPorts.from }}

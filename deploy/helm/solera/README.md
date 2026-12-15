@@ -85,9 +85,12 @@ Every pod shares that CIDR: one reaching the Service directly could write its ow
 `X-Forwarded-For` and dodge the login limit. Solera therefore listens on a second
 port for the agents (`service.agentPort`, 7518, the `SOLERA_AGENT_PORT` variable):
 it serves the MCP server only and drops the proxy headers. The project and session
-pods reach Solera there, never on the UI port. `networkPolicy.enabled` admits on
+pods reach Solera there, never on the UI port. Their runner hosts connect on a third
+port (`service.runnerPort`, 7519, `SOLERA_RUNNER_PORT`), which serves only that
+WebSocket and requires the host's token: a `sealed` pod, closed off from the agents
+port, still reaches it (#416). `networkPolicy.enabled` admits on
 the UI port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
-default) and, with `environments.enabled`, on the agents port only the pods of
+default) and, with `environments.enabled`, on the agents and runner ports only the pods of
 `environments.namespace`. It leaves egress alone. Your CNI must enforce
 NetworkPolicies (k3s's does):
 
@@ -161,7 +164,7 @@ Solera is compromised:
 | `Namespace` | Pod Security `restricted` (enforce, warn, audit): no privileged pod, host folder, root or capability. Kept on `helm uninstall`. `environments.createNamespace=false` if it exists |
 | `ResourceQuota`, `LimitRange` | `environments.quota`; container defaults, `environments.memoryMax` per container |
 | `NetworkPolicy` | in: Solera, and the preview proxies with `previewTag`. Out: DNS, Solera's agents port, the internet outside private ranges (`environments.networkPolicy.egressExcept`). A sealed pod (`solera.dev/network: sealed`, #412) has its own: out, only `environments.sealedProxyPorts` of Solera's pod |
-| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete, patch), `networkpolicies` (get, list, create, delete: one per sealed pod), `pods/exec` (create, get), `pods/log` (get), `events` (list), `services` with `previewTag`; no Secret, no PVC |
+| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete, patch), `networkpolicies` (get, list, create, delete: one per sealed pod), `pods/log` (get), `events` (list), `secrets` (get, create, patch, delete: one per pod, the boot of its runner host), `services` with `previewTag`; no `pods/exec` (everything in a pod runs through its runner host), no PVC |
 | `ClusterRole`, `ClusterRoleBinding` | `get` on that one namespace: Solera reads its Pod Security label |
 | `ValidatingAdmissionPolicy` ×1–2 | Solera's pods mount `solera-data` by `subPath` under the folders it uses only, without a service account token; its preview Services are a `ClusterIP` or a Tailscale `LoadBalancer`, without `externalIPs`. Needs Kubernetes 1.30 |
 

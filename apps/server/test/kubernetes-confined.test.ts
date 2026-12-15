@@ -10,7 +10,7 @@ import { claudeTranscripts } from '../src/agents/claude/transcript-home.js'
 import { AGENTS_MOUNT } from '../src/environments/devcontainer/agents.js'
 import { ephemeralPlan } from '../src/environments/devcontainer/ephemeral.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
-import type { ExecOptions, ExecStream, KubeApi } from '../src/environments/kubernetes/api.js'
+import type { KubeApi } from '../src/environments/kubernetes/api.js'
 import { confinedMounts, DATA_SUBPATH_ROOTS, EphemeralPod } from '../src/environments/kubernetes/confined.js'
 import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
 import { sealedCa, writeTrustFiles } from '../src/environments/confined/sealed/proxy.js'
@@ -18,6 +18,7 @@ import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/
 import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
 import { podManifest, sealedEgressPolicy } from '../src/environments/kubernetes/spec.js'
 import { workspaceScope } from './environment-support.js'
+import { fakePodRunners, POD_LOG } from './pod-runners.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
 
@@ -110,6 +111,7 @@ test("le pod confiné ne redémarre pas, se reconnaît à son label, et ne monte
     memory: { request: '512Mi', limit: '4Gi' },
     workingDir: '/data/worktrees/x',
     confined: 'id-1',
+    runner: { secret: 'solera-confined-abcd1234-0123abcd', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/x/main.js' },
   }) as {
     metadata: { labels: Record<string, string> }
     spec: { restartPolicy: string; automountServiceAccountToken: boolean; volumes: { name: string }[]; containers: { workingDir: string }[] }
@@ -118,7 +120,7 @@ test("le pod confiné ne redémarre pas, se reconnaît à son label, et ne monte
   assert.equal(manifest.spec.automountServiceAccountToken, false)
   assert.equal(manifest.metadata.labels['solera.dev/confined'], 'id-1')
   assert.equal(manifest.metadata.labels['solera.dev/project'], undefined)
-  assert.deepEqual(manifest.spec.volumes.map((volume) => volume.name), ['data'])
+  assert.deepEqual(manifest.spec.volumes.map((volume) => volume.name), ['data', 'solera-runner'])
   assert.equal(manifest.spec.containers[0]!.workingDir, '/data/worktrees/x')
   assert.equal(isConfinedPod(manifest as unknown as PodObject), true)
 })
@@ -133,64 +135,41 @@ test("l'image par défaut des pods vient du chart, et les transcripts d'une sess
   assert.equal(claudeTranscripts(paths, confinedContainer, { ...cluster, SOLERA_ENVS: 'off' }).configDir.startsWith('/data/'), false)
 })
 
-/** Un `exec` joué d'avance, comme dans kubernetes-pods.test.ts : chaque appel est noté. */
-function fakeExec(answer: (command: string[], stdin: string) => { stdout?: string; code: number }) {
-  const calls: { options: ExecOptions; stdin: string }[] = []
-  const exec = (options: ExecOptions): ExecStream => {
-    const call = { options, stdin: '' }
-    calls.push(call)
-    const outs: ((data: Buffer) => void)[] = []
-    const exits: ((code: number | null, error: Error | null) => void)[] = []
-    let ended = false
-    return {
-      onStdout: (listener) => outs.push(listener),
-      onStderr: () => undefined,
-      onExit: (listener) => exits.push(listener),
-      write: (data) => {
-        call.stdin += String(data)
-      },
-      end: () => {
-        if (ended) return
-        ended = true
-        setImmediate(() => {
-          const result = answer(options.command, call.stdin)
-          if (result.stdout) for (const listener of outs) listener(Buffer.from(result.stdout))
-          for (const listener of exits) listener(result.code, null)
-        })
-      },
-      resize: () => undefined,
-      close: () => undefined,
-    }
-  }
-  return { exec, calls }
-}
-
 test("une variable qui mène à l'hôte ne passe pas dans un pod confiné, même posée par Solera", async () => {
-  const { exec, calls } = fakeExec(() => ({ code: 0 }))
+  const runners = fakePodRunners()
   const pod: RunningPod = { name: 'p', namespace: 'solera-envs', workspace: '/w', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: 'http://solera.solera.svc:7517' }
-  const environment = new PodEnvironment(pod, { exec } as unknown as KubeApi, {}, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
+  const environment = new PodEnvironment(pod, runners.processRelay('pod:p'), DEVCONTAINER_WORKSPACE_ENVIRONMENT, {})
   assert.deepEqual(environment.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
+  assert.equal(environment.runnerHost, 'pod:p')
   await environment.exec({ command: 'true', args: [], env: { CLAUDE_CONFIG_DIR: '/home/node/.claude', SSH_AUTH_SOCK: '/s', TOKEN: 't' }, timeoutMs: 5_000 })
-  assert.match(calls[0]!.stdin, /TOKEN='t'/)
-  assert.doesNotMatch(calls[0]!.stdin, /CLAUDE_CONFIG_DIR|SSH_AUTH_SOCK/)
+  const env = runners.spawned[0]!.spec.env!
+  assert.equal(env.TOKEN, 't')
+  assert.equal(env.CLAUDE_CONFIG_DIR, undefined)
+  assert.equal(env.SSH_AUTH_SOCK, undefined)
 })
 
-/** Un cluster joué d'avance : le pod créé est aussitôt prêt, ses `exec` répondent selon le script. */
+/** Un cluster joué d'avance : le pod créé est aussitôt prêt, les processus de son hôte répondent selon le script. */
 function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => string, services: ContainerStatus[] = []) {
   const created: Record<string, unknown>[] = []
   const deleted: string[] = []
-  const { exec, calls } = fakeExec((command) => {
-    const script = command.slice(6).join(' ')
-    if (command[2]?.startsWith('umask')) return { code: 0 }
-    if (script.includes('ls -di')) return { stdout: command.slice(command.indexOf('verify') + 1).map(inodeOf).join('\n') + '\n', code: 0 }
+  const secrets: { method: string; name: string; body?: unknown }[] = []
+  const runners = fakePodRunners((spec) => {
+    const script = [spec.command, ...spec.args].join(' ')
+    if (script.includes('ls -di')) return { stdout: spec.args.slice(spec.args.indexOf('verify') + 1).map(inodeOf).join('\n') + '\n', code: 0 }
     if (script.includes('getent passwd')) return { stdout: 'node:x:1000:1000::/home/node:/bin/bash\n', code: 0 }
     if (script.includes('-lc env')) return { stdout: 'PATH=/usr/bin\nHOME=/home/node\n', code: 0 }
     return { code: 0 }
   })
+  const ran = (text: string) => runners.spawned.some((call) => [call.spec.command, ...call.spec.args].join(' ').includes(text))
   const api = {
-    exec,
+    text: async () => POD_LOG,
     async request(method: string, path: string, body?: unknown) {
       if (path === '/api/v1/namespaces/solera-envs') return { metadata: { labels: { 'pod-security.kubernetes.io/enforce': 'restricted' } } }
+      if (path.includes('/secrets')) {
+        const name = method === 'POST' ? (body as { metadata: { name: string } }).metadata.name : path.split('/').at(-1)!
+        secrets.push({ method, name, body })
+        return null
+      }
       if (method === 'POST') {
         created.push(body as Record<string, unknown>)
         return body
@@ -210,7 +189,8 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_DEFAULT_IMAGE: 'solera:1-workstation' }, { port: 7517 })!
   const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents'), devcontainers: join(v.dataDir, 'devcontainers'), devcontainerTrust: join(v.dataDir, 'devcontainer-trust') } as Paths, () => [])
-  return { pods, created, deleted, calls }
+  pods.useRunnerHosts(runners.hosts, runners.bundle)
+  return { pods, created, deleted, secrets, runners, ran }
 }
 
 /** Le propriétaire fait confiance au `devcontainer.json` du dépôt, tel qu'il est (#402). */
@@ -230,10 +210,18 @@ test("le pod d'un terminal confiné démarre, sur l'image par défaut sans devco
   assert.ok(manifest!.metadata.labels['solera.dev/confined'])
   assert.equal(provider.podName, manifest!.metadata.name)
   assert.deepEqual(provider.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
-  // Un terminal n'apporte aucun CLI : rien à sonder ni à télécharger.
-  assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('uname -m')))
+  // Son hôte de runner porte ses processus : la vérification des montages y est passée.
+  const name = manifest!.metadata.name
+  assert.equal(provider.runnerHost, `pod:${name}`)
+  assert.ok(cluster.runners.spawned.every((call) => call.key === `pod:${name}`))
+  assert.ok(cluster.ran('ls -di'))
+  // Le Secret du boot, créé avant le pod, avec un jeton neuf.
+  assert.deepEqual(cluster.secrets.filter((call) => call.method === 'POST').map((call) => call.name), [name])
+  assert.deepEqual(cluster.runners.provisioned, [{ key: `pod:${name}`, token: undefined }])
   await provider.close()
-  assert.deepEqual(cluster.deleted, [manifest!.metadata.name])
+  assert.deepEqual(cluster.deleted, [name])
+  assert.deepEqual(cluster.runners.retired.at(-1), `pod:${name}`)
+  assert.equal(cluster.secrets.at(-1)?.method, 'DELETE')
 })
 
 test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod avant qu'une commande y tourne", async (t) => {
@@ -244,7 +232,7 @@ test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod
   const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
   await assert.rejects(provider.open(), (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_unconfined')
   assert.equal(cluster.deleted.length, 1)
-  assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner après la vérification')
+  assert.ok(!cluster.ran('getent passwd'), 'rien ne doit tourner après la vérification')
 })
 
 /** Un dev container docker-compose dans le dépôt : un Postgres qui monte un fichier du projet et le socket de Docker, un Redis. */
@@ -334,7 +322,7 @@ test("un service de la copie qui sort au démarrage refuse la session et supprim
     (err: unknown) => err instanceof ContainerRefusal && err.message.includes('the docker-compose service db: exited with code 1 (Error)'),
   )
   assert.equal(cluster.deleted.length, 1)
-  assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner dans un pod refusé')
+  assert.ok(!cluster.ran('getent passwd'), 'rien ne doit tourner dans un pod refusé')
 })
 
 test("l'admission du chart permet sous solera-data les dossiers que Solera monte, et eux seuls (#418)", () => {
@@ -355,6 +343,7 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     workspace: { claim: 'solera-workspace', mounts: [] },
     data: { claim: 'solera-data', mounts: [] },
     memory: { request: '512Mi', limit: '4Gi' },
+    runner: { secret: 'solera-confined-abcd1234-0123abcd', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/x/main.js' },
     confined: 'id-1',
     sealed: true,
   }) as { metadata: { labels: Record<string, string> } }
@@ -366,6 +355,8 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     SOLERA_POD_IP: '10.42.0.7',
     SOLERA_ENVS_SEALED_PORTS: '7600-7699',
     SOLERA_AGENT_PORT: '7518',
+    SOLERA_RUNNER_PORT: '7519',
+    SOLERA_ENVS_RUNNER_URL: 'http://solera.solera.svc:7519',
     SOLERA_NAMESPACE: 'solera',
     SOLERA_ENVS_SOLERA_SELECTOR: 'app.kubernetes.io/name=solera,app.kubernetes.io/instance=solera',
   }
@@ -373,9 +364,13 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     host: '10.42.0.7',
     ports: { from: 7600, to: 7699 },
     agentPort: 7518,
+    runnerPort: 7519,
     solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera', 'app.kubernetes.io/instance': 'solera' } },
   })
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SOLERA_SELECTOR: '' }, { port: 7517 })?.sealed, null)
+  // Sans le port des hôtes, l'hôte d'un pod scellé perdrait le serveur : pas de `sealed` (#416).
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '' }, { port: 7517 })?.sealed, null)
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_RUNNER_URL: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
 })
 
@@ -397,9 +392,11 @@ test('sealed (#631) : la NetworkPolicy commune laisse les pods scellés à la le
     confined: 'id-1',
     solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera' } },
     port: 7642,
+    runnerPort: 7519,
   }) as { spec: { podSelector: { matchLabels: Record<string, string> }; egress: { ports: { port: number }[]; to: unknown[] }[] } }
   assert.deepEqual(policy.spec.podSelector.matchLabels, { 'solera.dev/confined': 'id-1', 'solera.dev/network': 'sealed' })
-  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642]])
+  // Le proxy de la session, et le port des hôtes de runner (#416) : jamais celui des agents.
+  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642, 7519]])
 })
 
 /** Un pod confiné en mémoire, qui répond à la sonde de sortie directe par `probeCode`. */

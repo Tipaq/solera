@@ -347,6 +347,15 @@ export class EphemeralPod implements EnvironmentProvider {
     await releasePlaceholders(this.spec.plan.placeholders)
   }
 
+  /** L'hôte de runner du pod, une fois démarré : le runner de la session y tourne (#652). */
+  get runnerHost(): string | undefined {
+    return this.inner?.runnerHost
+  }
+
+  runnerEnv(): Record<string, string> {
+    return this.inner?.runnerEnv() ?? {}
+  }
+
   /** Le nom du pod, une fois démarré : Services y lit sa mémoire. */
   get podName(): string | null {
     return this.inner?.podName ?? null

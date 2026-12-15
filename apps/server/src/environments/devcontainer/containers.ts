@@ -4,9 +4,18 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
+import {
+  DEVCONTAINER_ENVIRONMENT,
+  DEVCONTAINER_WORKSPACE_ENVIRONMENT,
+  type AgentKind,
+  type ExecutionEnvironment,
+  type ForwardedPortDto,
+} from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
+import type { HostProcessRelay } from '../../runner-hosts/registry.js'
+import { errorMessage } from '../../text.js'
+import type { EnvironmentProvider } from '../provider.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
@@ -26,7 +35,9 @@ import {
   type EphemeralSpec,
   type StartedEphemeral,
 } from './ephemeral.js'
-import { binaryName, DevcontainerEnvironment, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
+import { binaryName, containerUrlOfHost, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
+import { ContainerRunnerHosts, HostedDevcontainer } from './hosted.js'
+import { RunnerBundle } from './runner-bundle.js'
 import { ContainerRefusal } from './refusal.js'
 import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
@@ -37,6 +48,12 @@ import { IdleStops } from '../idle.js'
 import { RUNNING_FORMAT, runningProjectContainers, vscodeIn, type RunningProjectContainer } from './running.js'
 
 export { composeFilesOf }
+
+/** Ce qu'un fournisseur de conteneur rend de plus qu'un autre : son conteneur, et ses serveurs vus de l'hôte. */
+export interface ContainerProvider {
+  readonly containerId: string
+  urlFromHost(url: string): Promise<{ url: string; close(): void }>
+}
 
 const run = promisify(execFile)
 
@@ -68,6 +85,13 @@ export interface ContainerAccounts {
 interface Project {
   id: string
   workspacePath: string
+}
+
+/** Ce que les dev containers demandent au registre des hôtes de runner. */
+export interface ContainerHostRegistry {
+  processRelay(key: string): HostProcessRelay
+  /** Oublie l'hôte d'un conteneur supprimé : sa clé, sa ligne en base, ce qu'il portait. */
+  retire(key: string): void
 }
 
 /**
@@ -120,6 +144,25 @@ export class Devcontainers implements ProjectContainers {
       () => soleraUrlForAgents(this.server),
       'The Solera server is not listening yet: a container cannot reach the credential gateway.',
     )
+    this.runnerHosts = new ContainerRunnerHosts({
+      docker: () => this.tools.docker(),
+      bundle: new RunnerBundle(paths.containerAgents),
+      agentUrl: () => soleraUrlForAgents(this.server),
+      log: (line) => console.info(`[devcontainers] ${line}`),
+    })
+  }
+
+  /**
+   * Les hôtes de runner des conteneurs (#653) : le registre des hôtes les lance par eux,
+   * sous les clés `container:<id>`.
+   */
+  readonly runnerHosts: ContainerRunnerHosts
+
+  /** Le registre des hôtes de runner, une fois construit ; sans lui, rien ne se lance dans un conteneur. */
+  private hosts: ContainerHostRegistry | null = null
+
+  useRunnerHosts(hosts: ContainerHostRegistry): void {
+    this.hosts = hosts
   }
 
   /** Sous Linux natif, les écoutes du serveur sur les passerelles Docker. */
@@ -200,6 +243,7 @@ export class Devcontainers implements ProjectContainers {
     this.idle.touch(project.id)
     const container = await this.ensureRunning(project, need.onLog ?? silentLog, need.userId)
     this.idle.touch(project.id)
+    await this.hostRunner(container, DEVCONTAINER_ENVIRONMENT)
     // Une session confinée ne prend que l'image du conteneur du projet : peu importe qui l'a démarré.
     if (!confined && (need.agent || need.cwd !== project.workspacePath)) {
       if (!container.solerasMounts) {
@@ -371,16 +415,50 @@ export class Devcontainers implements ProjectContainers {
   }
 
   private readonly ephemeralLauncher: EphemeralLauncher = {
-    docker: () => this.tools.docker(),
+    provider: (container) => this.containerProvider(container, DEVCONTAINER_WORKSPACE_ENVIRONMENT),
     start: (spec, onLog) => this.startEphemeral(spec, onLog),
     remove: (started) => this.removeEphemeral(started),
   }
 
   /** Le fournisseur d'un projet dont le conteneur a été préparé. */
-  provider(projectId: string): DevcontainerEnvironment {
+  provider(projectId: string): EnvironmentProvider {
     const container = this.startups.get(projectId)
     if (!container) throw new Error(`The dev container of project ${projectId} has not been started.`)
-    return new DevcontainerEnvironment(container, this.tools.docker())
+    return this.containerProvider(container, DEVCONTAINER_ENVIRONMENT)
+  }
+
+  /**
+   * Le fournisseur d'un conteneur démarré, par son hôte de runner (#653) : plus rien n'y
+   * est lancé par `docker exec` processus par processus (#654).
+   */
+  private containerProvider(container: RunningContainer, environment: ExecutionEnvironment): EnvironmentProvider & ContainerProvider {
+    const key = ContainerRunnerHosts.key(container.id)
+    if (!this.hosts || !this.runnerHosts.has(key)) {
+      throw new ContainerRefusal('devcontainer_failed', `The runner host of the dev container ${container.id.slice(0, 12)} is not set up.`)
+    }
+    return new HostedDevcontainer(container, this.tools.docker(), this.hosts.processRelay(key), key, environment)
+  }
+
+  /**
+   * Prépare l'hôte de runner d'un conteneur démarré, une fois : sa cible, son Node et le
+   * bundle, montés ou copiés dans le conteneur. Il n'est lancé qu'au premier processus.
+   * Sans lui, rien ne tourne dans le conteneur : un échec (un serveur sous tsx, sans
+   * bundle) refuse le démarrage en disant pourquoi.
+   */
+  private async hostRunner(container: RunningContainer, environment: ExecutionEnvironment): Promise<void> {
+    // Le même objet : déjà fait. Un conteneur redémarré depuis Services garde son id mais
+    // relit son environnement : l'hôte suivant doit le recevoir.
+    if (this.runnerHosts.holds(container)) return
+    if (!this.hosts) throw new ContainerRefusal('devcontainer_failed', 'The runner hosts of this server are not set up.')
+    try {
+      await this.runnerHosts.register(container, await this.target(container), environment)
+    } catch (err) {
+      if (err instanceof ContainerRefusal) throw err
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        `The runner host could not be set up in the dev container ${container.id.slice(0, 12)}: ${errorMessage(err)}`,
+      )
+    }
   }
 
   private async ensureRunning(project: Project, onLog: StartupLog, userId?: string): Promise<RunningContainer> {
@@ -515,7 +593,7 @@ export class Devcontainers implements ProjectContainers {
    * ses sessions recevront. Sans outil pour sonder, on laisse passer.
    */
   private async assertMcpReachable(container: RunningContainer): Promise<void> {
-    const url = new DevcontainerEnvironment(container, this.tools.docker()).urlOfHost(soleraUrlForAgents(this.server))
+    const url = containerUrlOfHost(container, soleraUrlForAgents(this.server))
     if ((await this.tools.reaches(container.id, url)) !== false) return
     throw new ContainerRefusal(
       'devcontainer_host_unreachable',
@@ -640,6 +718,7 @@ export class Devcontainers implements ProjectContainers {
       await this.probe(container)
       container.env = { ...container.env, ...spec.plan.env }
       await this.linkHome(container, spec.plan.homeLinks)
+      await this.hostRunner(container, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
       ports = new PortForwarder(container.id, this.tools.docker(), portsConfigOf(config.configuration))
       await ports.start()
       return { label: id, container, composeCopy, ports }
@@ -730,6 +809,14 @@ export class Devcontainers implements ProjectContainers {
   /** Supprime un conteneur éphémère, ses ports et la copie de ses services. */
   private async removeEphemeral(started: Pick<StartedEphemeral, 'label' | 'composeCopy'> & Partial<StartedEphemeral>): Promise<void> {
     await started.ports?.close()
+    if (started.container) {
+      // Son hôte meurt avec lui : rien à attendre de lui, ni à garder en base.
+      const key = ContainerRunnerHosts.key(started.container.id)
+      if (this.runnerHosts.has(key)) {
+        this.runnerHosts.unregister(key)
+        this.hosts?.retire(key)
+      }
+    }
     await this.tools.removeLabelled(`${EPHEMERAL_LABEL}=${started.label}`)
     if (started.composeCopy) await this.tools.removeLabelled(`com.docker.compose.project=${started.composeCopy}`)
   }

@@ -87,6 +87,13 @@ const configSchema = z.object({
        */
       agentPort: z.number().int().min(0).max(65535).default(0),
       /**
+       * Un troisième port, réservé à la connexion des hôtes de runner des pods
+       * (`http/agent-listener.ts`, `listenForRunners`) : il ne sert que ce WebSocket. Les
+       * pods `sealed`, à qui le port des agents est fermé, le joignent encore (#416).
+       * Zéro : les hôtes passent par le port des agents.
+       */
+      runnerPort: z.number().int().min(0).max(65535).default(0),
+      /**
        * Le port des métriques Prometheus (`metrics/listener.ts`), à part de celui de
        * l'interface et sans authentification : à n'ouvrir qu'au collecteur. Zéro : pas
        * de métriques.
@@ -481,6 +488,13 @@ export function loadConfig(): Config {
     }
     config.server.agentPort = port
   }
+  if (process.env.SOLERA_RUNNER_PORT) {
+    const port = Number(process.env.SOLERA_RUNNER_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_RUNNER_PORT invalide: ${process.env.SOLERA_RUNNER_PORT}`)
+    }
+    config.server.runnerPort = port
+  }
   if (process.env.SOLERA_METRICS_PORT) {
     const port = Number(process.env.SOLERA_METRICS_PORT)
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -508,10 +522,11 @@ export function loadConfig(): Config {
  * reprendre un port déjà pris : le serveur tomberait sur EADDRINUSE après avoir ouvert
  * l'interface, à moitié démarré. Mieux vaut le dire avant.
  */
-export function assertDistinctPorts(server: { port: number; agentPort: number; metricsPort: number }): void {
+export function assertDistinctPorts(server: { port: number; agentPort: number; runnerPort?: number; metricsPort: number }): void {
   const taken = new Map<number, string>([[server.port, 'server.port']])
   for (const [name, port] of [
     ['server.agent_port', server.agentPort],
+    ['server.runner_port', server.runnerPort ?? 0],
     ['server.metrics_port', server.metricsPort],
   ] as const) {
     if (port === 0) continue

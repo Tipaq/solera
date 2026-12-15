@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
@@ -8,6 +8,7 @@ import {
   RUNNER_CLOSE,
   RUNNER_CONNECT_PATH,
   RUNNER_FEATURES,
+  RUNNER_PROCESS_PROTOCOL,
   RUNNER_PROTOCOL_MIN,
   RUNNER_PROTOCOL_VERSION,
   RUNNER_TOKEN_PREFIX,
@@ -18,9 +19,10 @@ import {
   type RunnerServerMessage,
 } from '@solera/protocol'
 import type { RunnerContext } from '../agents/types.js'
+import type { ProcessExit } from '../environments/process.js'
 import { HttpError } from '../http/errors.js'
 import { errorMessage } from '../text.js'
-import type { RunnerHostLauncher } from './launcher.js'
+import type { RunnerHostBoot, RunnerHostLauncher } from './launcher.js'
 import { LogIntake, type RelayedLogSink } from './log-intake.js'
 import { RemoteRunner, type RunnerHostChannel } from './remote-runner.js'
 
@@ -28,9 +30,25 @@ export interface RunnerHostsOptions {
   db: Db
   /** Le journal, vidé de ses fragments en tampon avant d'acquitter : voir `commit`. */
   journal: { flush(conversationId?: string): void }
-  /** L'adresse de connexion telle que l'hôte la joint, `ws://…/api/v1/runners/connect`. */
-  connectUrl: () => string
+  /**
+   * L'adresse de connexion telle que l'hôte `key` la joint, `ws://…/api/v1/runners/connect` :
+   * le port principal pour l'hôte de la machine, le port des hôtes pour un pod (#416),
+   * celui où un conteneur joint le MCP pour un conteneur (#653).
+   */
+  connectUrl: (key: string) => string
+  /** Lance l'hôte d'une clé, sauf celles que `external` désigne. */
   launch: RunnerHostLauncher
+  /**
+   * Les hôtes que le serveur ne lance pas : leur environnement les fait tourner, avec le
+   * boot que `provision` a rendu (l'hôte d'un pod, sous la commande de son conteneur,
+   * #652). Le registre ne fait que les attendre, et ne change jamais leur jeton.
+   */
+  external?: (key: string) => boolean
+  /**
+   * Vrai si l'hôte `key` lancé hors de cette machine (un conteneur, #653) vit encore : un
+   * serveur redémarré l'attend plutôt que d'en lancer un autre. Absent : jamais.
+   */
+  alive?: (key: string) => Promise<boolean>
   spoolDir: string
   orphanMs: number
   /** Le temps laissé à un hôte lancé pour se connecter. */
@@ -96,6 +114,41 @@ function hostLost(): HttpError {
   return new HttpError(503, 'runner_host_lost', 'The runner host of this session disconnected.')
 }
 
+/** Un processus à lancer dans l'environnement d'un hôte (#637). */
+export interface HostProcessSpec {
+  command: string
+  args: string[]
+  /** Chemin vu de l'environnement. */
+  cwd?: string
+  /** Ajouté à l'environnement de l'hôte. */
+  env?: Record<string, string>
+  pty?: { name: string; cols: number; rows: number }
+}
+
+/** Ce qu'un processus d'un hôte rend, dans l'ordre : sa sortie, puis sa fin, une fois. */
+export interface HostProcessSink {
+  output(stream: 'stdout' | 'stderr', data: Buffer): void
+  /** La sortie d'un pseudo-terminal, déjà décodée. */
+  data(text: string): void
+  exit(exit: ProcessExit): void
+}
+
+/** De quoi agir sur un processus lancé dans un hôte. */
+export interface HostProcessHandle {
+  /** Perdu pendant une coupure : un terminal perd la frappe, pas sa session. */
+  write(data: Buffer): void
+  end(): void
+  resize(cols: number, rows: number): void
+  /** Pendant une coupure, le processus est tenu pour fini : l'hôte le tuera à son retour. */
+  kill(signal: NodeJS.Signals): void
+}
+
+/** Les processus d'un hôte, à la manière d'un fournisseur d'environnement. */
+export interface HostProcessRelay {
+  /** Lance l'hôte s'il n'est pas connecté ; rejette s'il ne l'est pas à temps ou s'il est trop ancien. */
+  spawn(spec: HostProcessSpec, sink: HostProcessSink): Promise<HostProcessHandle>
+}
+
 /** Un événement reçu, en attente d'être écrit avec les suivants. */
 interface Inbound {
   seq: number
@@ -136,15 +189,26 @@ interface HostRecord {
   waiters: Array<() => void>
   /** Ses lignes de log relayées, créées à sa première connexion. */
   logs: LogIntake | null
+  /** La version de protocole de son `hello` : l'API de processus demande la 2. */
+  protocol: number
+  /** Ses processus qui ne sont pas des runners, par identifiant (#637). */
+  processes: Map<string, HostProcessSink>
+  /**
+   * Ceux dont un `kill` qui termine (TERM, HUP, KILL) est parti sans réponse encore : sur
+   * une connexion à moitié morte, il a pu se perdre. Au `hello` suivant, l'hôte qui les
+   * annonce encore les relâche. Un autre signal (INT, USR1) n'y entre pas : le processus
+   * peut lui survivre, et il serait tué à tort.
+   */
+  killing: Map<string, NodeJS.Signals>
 }
 
 /**
  * Les hôtes de runner du serveur (ADR 0006) : il les lance, les authentifie à leur
  * connexion, leur confie des conversations et rejoue ce qu'ils envoient.
  *
- * Pour l'instant un seul hôte, celui des sessions non confinées de la machine du
- * serveur (#414) ; les hôtes confinés (#415) et ceux des conteneurs et des pods (#416)
- * prendront chacun leur clé.
+ * Un hôte par clé : `machine` pour les sessions non confinées de la machine du serveur
+ * (#414), `pod:<nom>` pour celui d'un pod (#652), que le pod lance lui-même
+ * (`external`), et ceux des conteneurs (#653).
  */
 export class RunnerHosts {
   private readonly hosts = new Map<string, HostRecord>()
@@ -237,6 +301,117 @@ export class RunnerHosts {
     return runner
   }
 
+  /** Les processus de l'hôte `key`, pour un fournisseur d'environnement relayé (#637). */
+  processRelay(key: string): HostProcessRelay {
+    return { spawn: (spec, sink) => this.spawnProcess(key, spec, sink) }
+  }
+
+  /**
+   * Lance un processus dans l'hôte `key`. Sa sortie et sa fin arrivent par `sink` ; une
+   * coupure ne l'interrompt pas tant que l'hôte revient dans `lostAfterMs`.
+   */
+  async spawnProcess(key: string, spec: HostProcessSpec, sink: HostProcessSink): Promise<HostProcessHandle> {
+    const host = await this.connectedHost(key)
+    if (host.protocol < RUNNER_PROCESS_PROTOCOL) {
+      throw new HttpError(409, 'runner_host_outdated', 'The runner host of this environment is too old to run processes.')
+    }
+    const id = randomUUID()
+    host.processes.set(id, sink)
+    const send = (message: RunnerServerMessage) => {
+      if (host.processes.has(id)) host.link?.send(message)
+    }
+    host.link?.send({ t: 'process.spawn', id, ...spec })
+    return {
+      write: (data) => {
+        for (let at = 0; at < data.length; at += PROCESS_CHUNK_BYTES) {
+          send({ t: 'process.stdin', id, data: data.subarray(at, at + PROCESS_CHUNK_BYTES).toString('base64') })
+        }
+      },
+      end: () => send({ t: 'process.end', id }),
+      resize: (cols, rows) => send({ t: 'process.resize', id, cols, rows }),
+      kill: (signal) => {
+        if (!host.processes.has(id)) return
+        if (host.link) {
+          if (TERMINATING.has(signal)) host.killing.set(id, signal)
+          host.link.send({ t: 'process.kill', id, signal })
+          return
+        }
+        // Coupé : l'hôte ne l'entendrait pas. Fini pour le serveur ; à son retour, l'hôte
+        // l'annonce, et il est relâché.
+        host.processes.delete(id)
+        sink.exit({ code: null, signal })
+      },
+    }
+  }
+
+  /**
+   * Prépare le boot d'un hôte que son environnement lance lui-même (`external`), un pod
+   * par exemple : son jeton est créé ici, ou repris (`token`) d'un pod qui tourne déjà,
+   * dont le Secret le garde. Un jeton neuf remplace l'hôte précédent de la clé, avec les
+   * conversations qu'on lui avait confiées ; un jeton repris garde ce qui est au journal.
+   *
+   * Le boot rendu n'a ni `bundledPty` ni dossier de spool propre à l'environnement : à
+   * l'appelant de les poser.
+   */
+  provision(key: string, token?: string): RunnerHostBoot {
+    const secret = token ?? `${RUNNER_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+    const tokenHash = hashToken(secret)
+    const known = this.hosts.get(key)
+    if (known?.tokenHash !== tokenHash) {
+      if (known) this.retire(key)
+      const db = this.options.db
+      const row = db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
+      const kept = row?.tokenHash === tokenHash
+      if (!kept) {
+        writeTransaction(db, (tx) => {
+          tx.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
+          tx.insert(runnerHosts).values({ key, tokenHash, ackedSeq: 0, createdAt: Date.now() }).run()
+        })
+      }
+      this.hosts.set(key, this.record(key, tokenHash, kept ? row.ackedSeq : 0))
+    }
+    return {
+      url: this.options.connectUrl(key),
+      token: secret,
+      spoolDir: this.options.spoolDir,
+      orphanMs: this.options.orphanMs,
+      processGraceMs: this.options.lostAfterMs ?? 30_000,
+    }
+  }
+
+  /**
+   * L'environnement d'un hôte a disparu (un pod supprimé) : ses processus et ses runners
+   * finissent tout de suite, sans attendre le délai de `lostAfterMs`, et son jeton ne vaut
+   * plus rien.
+   */
+  retire(key: string): void {
+    const host = this.hosts.get(key)
+    if (host) {
+      const link = host.link
+      host.link = null
+      if (link) {
+        this.commit(host)
+        link.fail()
+        link.socket.close(RUNNER_CLOSE.replaced, 'environment removed')
+      }
+      if (host.lostTimer) clearTimeout(host.lostTimer)
+      host.lostTimer = null
+      this.lose(host)
+    }
+    this.options.db.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
+  }
+
+  /** L'hôte externe d'une clé, d'après la base : un serveur redémarré ne l'a pas en mémoire. */
+  private provisioned(key: string): HostRecord {
+    const row = this.options.db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
+    if (!row) {
+      throw new HttpError(503, 'runner_host_unavailable', 'The runner host of this environment has not been set up: restart the environment.')
+    }
+    const host = this.record(row.key, row.tokenHash, row.ackedSeq)
+    this.hosts.set(key, host)
+    return host
+  }
+
   /** Ce par quoi un runner joint son hôte : la connexion du moment, relue à chaque appel. */
   private channel(host: HostRecord): RunnerHostChannel {
     return {
@@ -273,6 +448,7 @@ export class RunnerHosts {
   private async connectedHost(key: string): Promise<HostRecord> {
     const known = this.hosts.get(key)
     if (known?.link) return known
+    if (this.options.external?.(key)) return this.waitFor(known ?? this.provisioned(key))
     // Un hôte coupé qui porte des runners a le temps de revenir ; un hôte lancé qui ne
     // s'est jamais connecté, et que personne n'attend plus, est relancé.
     if (known && (known.conversations.size > 0 || known.waiters.length > 0)) return this.waitFor(known)
@@ -280,13 +456,16 @@ export class RunnerHosts {
     // revenu. En lancer un autre remplacerait son jeton : refusé à son retour, il
     // arrêterait les runners qu'il a gardés. On l'attend d'abord, s'il vit encore.
     const row = known ? undefined : this.options.db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
-    if (row && row.pid !== null && alive(row.pid)) {
+    const living = row !== undefined && (row.pid !== null ? alive(row.pid) : ((await this.options.alive?.(key)) ?? false))
+    // Pendant la sonde d'un hôte hors machine, un autre appel a pu le retrouver ou en lancer un.
+    if (!known && this.hosts.has(key)) return this.connectedHost(key)
+    if (row && living) {
       const previous = this.record(row.key, row.tokenHash, row.ackedSeq)
       this.hosts.set(key, previous)
       try {
         return await this.waitFor(previous)
       } catch {
-        this.options.log?.(`hôte de runner ${key} (pid ${row.pid}) jamais revenu, un autre est lancé`)
+        this.options.log?.(`hôte de runner ${key} (pid ${row.pid ?? 'hors machine'}) jamais revenu, un autre est lancé`)
       }
     }
     return this.waitFor(this.launch(key))
@@ -326,6 +505,9 @@ export class RunnerHosts {
       lostTimer: null,
       waiters: [],
       logs: null,
+      protocol: 0,
+      processes: new Map(),
+      killing: new Map(),
     }
   }
 
@@ -344,10 +526,12 @@ export class RunnerHosts {
       tx.insert(runnerHosts).values({ key, tokenHash: host.tokenHash, ackedSeq: 0, createdAt: Date.now() }).run()
     })
     const pid = this.options.launch(key, {
-      url: this.options.connectUrl(),
+      url: this.options.connectUrl(key),
       token,
       spoolDir: this.options.spoolDir,
       orphanMs: this.options.orphanMs,
+      // Le serveur tient l'hôte pour perdu au bout de ce délai : ses processus avec lui.
+      processGraceMs: this.options.lostAfterMs ?? 30_000,
     })
     if (pid !== undefined) db.update(runnerHosts).set({ pid }).where(eq(runnerHosts.key, key)).run()
     return host
@@ -411,6 +595,7 @@ export class RunnerHosts {
           return
         }
         greeted = true
+        host.protocol = message.protocol
         host.logs ??= new LogIntake(host.key, { sink: this.options.relayedLog })
         host.logs.version = message.version
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
@@ -453,6 +638,7 @@ export class RunnerHosts {
           for (const id of orphans) host.released.add(id)
           link.send({ t: 'release', conversations: orphans })
         }
+        this.reconcileProcesses(host, link, message.processes)
         link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq, features: [RUNNER_FEATURES.log] })
         for (const waiter of host.waiters.splice(0)) waiter()
         return
@@ -484,6 +670,25 @@ export class RunnerHosts {
         case 'log':
           host.logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
           return
+        case 'process.output':
+          // Un processus inconnu est un processus déjà fini ou relâché : sa sortie est en retard.
+          host.processes.get(message.id)?.output(message.stream, Buffer.from(message.data, 'base64'))
+          return
+        case 'process.data':
+          host.processes.get(message.id)?.data(message.data)
+          return
+        case 'process.exit': {
+          const sink = host.processes.get(message.id)
+          if (!sink) return
+          host.processes.delete(message.id)
+          host.killing.delete(message.id)
+          sink.exit({
+            code: message.code,
+            signal: message.signal as NodeJS.Signals | null,
+            ...(message.error ? { error: new Error(message.error) } : {}),
+          })
+          return
+        }
       }
     })
 
@@ -496,6 +701,27 @@ export class RunnerHosts {
       host.lostTimer = setTimeout(() => this.lose(host), this.options.lostAfterMs ?? 30_000)
       host.lostTimer.unref()
     })
+  }
+
+  /**
+   * À chaque `hello` : ce que l'hôte porte et que ce serveur ne connaît pas (il a
+   * redémarré, ou l'a tué pendant la coupure) est relâché ; ce que le serveur attend et
+   * que l'hôte n'a plus est fini. Avant le `welcome`, qui libère la sortie gardée.
+   */
+  private reconcileProcesses(host: HostRecord, link: HostLink, held: string[] | undefined): void {
+    const holding = new Set(held ?? [])
+    // Un `kill` parti avant la coupure a pu se perdre : relâché, il est tué de nouveau.
+    const release = [...holding].filter((id) => !host.processes.has(id) || host.killing.has(id))
+    if (release.length > 0) link.send({ t: 'process.release', ids: release })
+    for (const [id, sink] of [...host.processes]) {
+      const signal = host.killing.get(id)
+      if (holding.has(id) && signal === undefined) continue
+      host.processes.delete(id)
+      host.killing.delete(id)
+      sink.exit(
+        signal === undefined ? { code: null, signal: null, error: new Error('The runner host lost this process.') } : { code: null, signal },
+      )
+    }
   }
 
   private scheduleCommit(host: HostRecord): void {
@@ -562,6 +788,11 @@ export class RunnerHosts {
     if (host.link) return
     if (this.hosts.get(host.key) === host) this.hosts.delete(host.key)
     this.options.log?.(`hôte de runner ${host.key} perdu avec ${host.conversations.size} session(s)`)
+    host.killing.clear()
+    for (const [id, sink] of [...host.processes]) {
+      host.processes.delete(id)
+      sink.exit({ code: null, signal: null, error: new Error('The runner host of this environment stopped answering.') })
+    }
     for (const conversationId of [...host.conversations]) {
       const remote = this.remotes.get(conversationId)
       this.forget(conversationId)
@@ -569,6 +800,12 @@ export class RunnerHosts {
     }
   }
 }
+
+/** Les signaux après lesquels un processus est tenu pour tué, s'il est encore annoncé. */
+const TERMINATING = new Set<NodeJS.Signals>(['SIGTERM', 'SIGHUP', 'SIGKILL'])
+
+/** Un morceau d'entrée brut qui tient, encodé en base64, sous la borne du protocole. */
+const PROCESS_CHUNK_BYTES = 512 * 1024
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')

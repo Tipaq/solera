@@ -23,6 +23,9 @@ service:
   # Le port des agents : le serveur MCP seul, sans en-têtes de proxy. Les pods de
   # projet et de session le joignent ; l'ingress ne doit pas y mener.
   agentPort: 7518
+  # Le port des hôtes de runner des pods (#416) : leur seule connexion WebSocket. Les
+  # pods `sealed`, à qui le port des agents est fermé, le joignent encore.
+  runnerPort: 7519
 
 ingress:
   enabled: false
