@@ -4101,6 +4101,7 @@ export const fr: Catalog = {
   'error.sealed_network_admin_only': "Seul un administrateur choisit ce que joint une session scellée.",
   'error.sealed_prepare_failed': "La commande de préparation du projet a échoué (code {code}) : {command}",
   'error.sealed_unavailable': "Ce serveur ne sait pas donner son proxy à une session scellée.",
+  'error.sealed_credential_changed': "Le jeton de compte de cette session scellée a changé depuis son scellement, et son proxy ne joint que la passerelle du premier : ouvre une nouvelle session.",
   'error.sealed_not_enforced': "Le pod scellé joint encore le réseau en direct : ce cluster n'applique pas la NetworkPolicy des pods scellés (un CNI sans NetworkPolicy, ou un chart plus ancien que ce serveur).",
   'error.sealed_unverifiable': "L'image de ce projet n'a ni curl, ni wget, ni bash avec timeout, ni python3, ni node : Solera ne peut pas vérifier que son pod scellé a perdu son réseau direct.",
   'error.sealed_platform': "Une session scellée tourne pour l'instant sous Linux et WSL : macOS n'a pas encore de relais entre son bac à sable et le proxy de la session.",

@@ -14,6 +14,16 @@ import type { Config } from '../config.js'
  */
 export function soleraUrlForAgents(server: Pick<Config['server'], 'host' | 'port' | 'agentUrl'>): string {
   if (server.agentUrl) return server.agentUrl.replace(/\/+$/, '')
+  return soleraUrlOnMachine(server)
+}
+
+/**
+ * L'adresse où le serveur s'écoute lui-même sur la machine, sans `agentUrl` : celle d'un
+ * processus qui tourne à côté de lui. C'est celle du MCP d'une session `sealed` sur
+ * l'hôte (#746) : son proxy refuse tout nom de domaine sur le port d'un point d'entrée
+ * du serveur, et un `agentUrl` en `https://nom`, sur 443, y fermerait l'API de son CLI.
+ */
+export function soleraUrlOnMachine(server: Pick<Config['server'], 'host' | 'port'>): string {
   return `http://${reachableHost(server.host)}:${server.port}`
 }
 
