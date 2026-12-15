@@ -2,20 +2,23 @@ import { spawn as spawnChild, type ChildProcessWithoutNullStreams } from 'node:c
 import { constants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { spawn as spawnPty, type IPty } from 'node-pty'
-import { RUNNER_PROCESS_CHUNK_MAX, type RunnerHostMessage, type RunnerServerMessage } from '@solera/protocol'
+import { RUNNER_PROCESS_CHUNK_MAX, RUNNER_PROCESS_WINDOW, type RunnerHostMessage, type RunnerServerMessage } from '@solera/protocol'
 import { signalName } from '../environments/process.js'
 import { errorMessage } from '../text.js'
 
 type ProcessMessage = Extract<RunnerServerMessage, { t: `process.${string}` }>
-type ProcessReport = Extract<RunnerHostMessage, { t: `process.${string}` }>
+type ProcessReport = Extract<RunnerHostMessage, { t: 'process.output' | 'process.data' | 'process.exit' }>
+type ProcessAck = Extract<RunnerHostMessage, { t: 'process.ack' }>
 
 export interface HostProcessesOptions {
   /** Envoie au serveur ; faux si la connexion n'est pas ouverte. */
-  send(message: ProcessReport): boolean
+  send(message: ProcessReport | ProcessAck): boolean
   /** Le délai entre SIGTERM et SIGKILL au groupe  : 3 s. */
   killAfterMs?: number
   /** Ce qu'un processus garde de sa sortie pendant une coupure ; au-delà, elle est perdue. */
   bufferBytes?: number
+  /** La fenêtre de la contre-pression : `RUNNER_PROCESS_WINDOW` par défaut. */
+  windowBytes?: number
   /** Le registre des groupes sur disque, que l'hôte suivant balaie s'il meurt (`ledger.ts`). */
   ledger?: { record(pgid: number): void; forget(pgid: number): void }
   log?(line: string): void
@@ -36,6 +39,12 @@ interface HostedProcess {
   truncated: boolean
   /** L'entrée d'un pseudo-terminal arrive en morceaux d'octets, coupés n'importe où. */
   input: StringDecoder | null
+  /** Sa sortie envoyée que le serveur n'a pas encore acquittée, avec la contre-pression. */
+  unacked: number
+  /** Sa sortie n'est plus lue tant que le serveur n'en a pas acquitté assez. */
+  paused: boolean
+  /** Sorti pendant la pause : ce qui reste dans ses flux attend la reprise, avant sa fin. */
+  onResume: (() => void) | null
 }
 
 /** Le temps laissé aux flux d'un processus sorti pour se vider, quand un petit-enfant les tient. */
@@ -59,6 +68,8 @@ export class HostProcesses {
    */
   private readonly lingering = new Set<number>()
   private connected = false
+  /** Le serveur a annoncé `RUNNER_FEATURES.flow` : il acquitte la sortie, et attend les acquittements de l'entrée. */
+  private flow = false
 
   constructor(private readonly options: HostProcessesOptions) {}
 
@@ -71,10 +82,16 @@ export class HostProcesses {
     return this.processes.size
   }
 
-  /** Le serveur est là : ce qui attendait part, dans l'ordre. */
-  online(): void {
+  /**
+   * Le serveur est là : ce qui attendait part, dans l'ordre. Les acquittements partis vers
+   * la connexion précédente sont perdus : les fenêtres repartent de zéro.
+   */
+  online(flow = false): void {
     this.connected = true
+    this.flow = flow
     for (const hosted of [...this.processes.values()]) {
+      hosted.unacked = 0
+      this.resume(hosted)
       const queue = hosted.queue.splice(0)
       hosted.queued = 0
       for (const report of queue) this.report(hosted, report)
@@ -97,8 +114,17 @@ export class HostProcesses {
         if (hosted.pty) {
           const text = (hosted.input ??= new StringDecoder('utf8')).write(data)
           if (text) hosted.pty.write(text)
+          this.ackInput(hosted, data.length)
         }
-        else hosted.child?.stdin.write(data)
+        // Acquittée quand le processus l'a prise : le serveur fait attendre qui écrit au-delà de la fenêtre.
+        else hosted.child?.stdin.write(data, () => this.ackInput(hosted, data.length))
+        return
+      }
+      case 'process.ack': {
+        const hosted = this.processes.get(message.id)
+        if (!hosted) return
+        hosted.unacked = Math.max(0, hosted.unacked - message.bytes)
+        if (hosted.unacked < this.window) this.resume(hosted)
         return
       }
       case 'process.end':
@@ -158,6 +184,9 @@ export class HostProcesses {
       released: false,
       truncated: false,
       input: null,
+      unacked: 0,
+      paused: false,
+      onResume: null,
     }
     this.processes.set(message.id, hosted)
     const env = { ...process.env, ...message.env }
@@ -208,11 +237,15 @@ export class HostProcesses {
         // Sa sortie d'abord : les flux se ferment juste après, sauf si un petit-enfant détaché
         // les tient encore.
         const drained = new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, DRAIN_MS)
+          let timer: NodeJS.Timeout | undefined
           child.once('close', () => {
             clearTimeout(timer)
             resolve()
           })
+          // En pause, ses flux ne se vident qu'à la reprise : le délai part de là.
+          const wait = () => (timer = setTimeout(resolve, DRAIN_MS))
+          if (hosted.paused) hosted.onResume = wait
+          else wait()
         })
         void drained.then(() => this.exit(hosted, { code, signal }))
       })
@@ -292,11 +325,47 @@ export class HostProcesses {
     })
   }
 
+  private get window(): number {
+    return this.options.windowBytes ?? RUNNER_PROCESS_WINDOW
+  }
+
+  /** Dit au serveur que le processus a pris ces octets de son entrée. */
+  private ackInput(hosted: HostedProcess, bytes: number): void {
+    if (!this.flow || !this.connected || hosted.released || bytes === 0) return
+    this.options.send({ t: 'process.ack', id: hosted.id, bytes })
+  }
+
+  /** Sa sortie part : au-delà de la fenêtre, elle n'est plus lue jusqu'aux acquittements. */
+  private sent(hosted: HostedProcess, report: ProcessReport): void {
+    if (!this.flow || hosted.exited) return
+    if (report.t === 'process.output') hosted.unacked += Buffer.byteLength(report.data, 'base64')
+    else if (report.t === 'process.data') hosted.unacked += report.data.length
+    if (hosted.unacked < this.window) return
+    // À chaque morceau, pas seulement au premier : Node relance la lecture des flux d'un
+    // processus qui sort (`flushStdio`), et un petit-enfant peut les tenir encore.
+    hosted.paused = true
+    hosted.child?.stdout.pause()
+    hosted.child?.stderr.pause()
+    hosted.pty?.pause()
+  }
+
+  private resume(hosted: HostedProcess): void {
+    if (!hosted.paused) return
+    hosted.paused = false
+    hosted.child?.stdout.resume()
+    hosted.child?.stderr.resume()
+    hosted.pty?.resume()
+    const onResume = hosted.onResume
+    hosted.onResume = null
+    onResume?.()
+  }
+
   /** Au serveur s'il est là, sinon dans la file du processus, bornée hors sa fin. */
   private report(hosted: HostedProcess, report: ProcessReport): void {
     if (hosted.released) return
     if (this.connected && hosted.queue.length === 0 && this.options.send(report)) {
       if (report.t === 'process.exit') this.processes.delete(hosted.id)
+      else this.sent(hosted, report)
       return
     }
     if (report.t !== 'process.exit') {

@@ -9,6 +9,7 @@ import {
   RUNNER_CONNECT_PATH,
   RUNNER_FEATURES,
   RUNNER_PROCESS_PROTOCOL,
+  RUNNER_PROCESS_WINDOW,
   RUNNER_PROTOCOL_MIN,
   RUNNER_PROTOCOL_VERSION,
   RUNNER_TOKEN_PREFIX,
@@ -127,7 +128,11 @@ export interface HostProcessSpec {
 
 /** Ce qu'un processus d'un hôte rend, dans l'ordre : sa sortie, puis sa fin, une fois. */
 export interface HostProcessSink {
-  output(stream: 'stdout' | 'stderr', data: Buffer): void
+  /**
+   * `forwarded` : à appeler quand ces octets ont été lus plus loin ; c'est ce qui laisse
+   * l'hôte lire la suite (`RUNNER_FEATURES.flow`).
+   */
+  output(stream: 'stdout' | 'stderr', data: Buffer, forwarded: () => void): void
   /** La sortie d'un pseudo-terminal, déjà décodée. */
   data(text: string): void
   exit(exit: ProcessExit): void
@@ -135,8 +140,13 @@ export interface HostProcessSink {
 
 /** De quoi agir sur un processus lancé dans un hôte. */
 export interface HostProcessHandle {
-  /** Perdu pendant une coupure : un terminal perd la frappe, pas sa session. */
-  write(data: Buffer): void
+  /**
+   * Perdu pendant une coupure : un terminal perd la frappe, pas sa session. `written` est
+   * appelé quand l'écrivain peut envoyer la suite : tout de suite tant que l'hôte n'a pas
+   * plus de `RUNNER_PROCESS_WINDOW` octets non acquittés de cette entrée, sinon quand il
+   * en acquitte, ou à la fin du processus.
+   */
+  write(data: Buffer, written?: () => void): void
   end(): void
   resize(cols: number, rows: number): void
   /** Pendant une coupure, le processus est tenu pour fini : l'hôte le tuera à son retour. */
@@ -193,6 +203,10 @@ interface HostRecord {
   protocol: number
   /** Ses processus qui ne sont pas des runners, par identifiant (#637). */
   processes: Map<string, HostProcessSink>
+  /** Il a annoncé `RUNNER_FEATURES.flow` dans son `hello` : il acquitte l'entrée de ses processus. */
+  flow: boolean
+  /** Ce que l'entrée de chacun de ses processus attend de lui, avec `flow`. */
+  inputs: Map<string, InputWindow>
   /**
    * Ceux dont un `kill` qui termine (TERM, HUP, KILL) est parti sans réponse encore : sur
    * une connexion à moitié morte, il a pu se perdre. Au `hello` suivant, l'hôte qui les
@@ -215,8 +229,12 @@ export class RunnerHosts {
   private readonly remotes = new Map<string, { runner: RemoteRunner; host: HostRecord }>()
 
   private closed = false
+  /** Le temps laissé à un hôte coupé pour revenir (`lostAfterMs`). */
+  private readonly lostAfterMs: number
 
-  constructor(private readonly options: RunnerHostsOptions) {}
+  constructor(private readonly options: RunnerHostsOptions) {
+    this.lostAfterMs = options.lostAfterMs ?? 30_000
+  }
 
   /**
    * Posé par le gestionnaire de sessions : reprend une conversation qu'un hôte revenu
@@ -316,16 +334,34 @@ export class RunnerHosts {
       throw new HttpError(409, 'runner_host_outdated', 'The runner host of this environment is too old to run processes.')
     }
     const id = randomUUID()
-    host.processes.set(id, sink)
+    const input: InputWindow = { unacked: 0, waiting: [] }
+    host.inputs.set(id, input)
+    const entry: HostProcessSink = {
+      output: (stream, data, forwarded) => sink.output(stream, data, forwarded),
+      data: (text) => sink.data(text),
+      exit: (exit) => {
+        // Fini : qui attendait d'écrire n'a plus rien à attendre.
+        if (host.inputs.get(id) === input) host.inputs.delete(id)
+        releaseInput(input)
+        sink.exit(exit)
+      },
+    }
+    host.processes.set(id, entry)
     const send = (message: RunnerServerMessage) => {
       if (host.processes.has(id)) host.link?.send(message)
     }
     host.link?.send({ t: 'process.spawn', id, ...spec })
     return {
-      write: (data) => {
+      write: (data, written) => {
         for (let at = 0; at < data.length; at += PROCESS_CHUNK_BYTES) {
           send({ t: 'process.stdin', id, data: data.subarray(at, at + PROCESS_CHUNK_BYTES).toString('base64') })
         }
+        if (!written) return
+        // Perdu pendant une coupure, comme l'écriture : rien à attendre.
+        if (!host.flow || !host.link || !host.processes.has(id)) return written()
+        input.unacked += data.length
+        if (input.unacked < RUNNER_PROCESS_WINDOW) written()
+        else input.waiting.push(written)
       },
       end: () => send({ t: 'process.end', id }),
       resize: (cols, rows) => send({ t: 'process.resize', id, cols, rows }),
@@ -339,7 +375,7 @@ export class RunnerHosts {
         // Coupé : l'hôte ne l'entendrait pas. Fini pour le serveur ; à son retour, l'hôte
         // l'annonce, et il est relâché.
         host.processes.delete(id)
-        sink.exit({ code: null, signal })
+        entry.exit({ code: null, signal })
       },
     }
   }
@@ -375,7 +411,7 @@ export class RunnerHosts {
       token: secret,
       spoolDir: this.options.spoolDir,
       orphanMs: this.options.orphanMs,
-      processGraceMs: this.options.lostAfterMs ?? 30_000,
+      processGraceMs: this.lostAfterMs,
     }
   }
 
@@ -507,6 +543,8 @@ export class RunnerHosts {
       logs: null,
       protocol: 0,
       processes: new Map(),
+      flow: false,
+      inputs: new Map(),
       killing: new Map(),
     }
   }
@@ -531,7 +569,7 @@ export class RunnerHosts {
       spoolDir: this.options.spoolDir,
       orphanMs: this.options.orphanMs,
       // Le serveur tient l'hôte pour perdu au bout de ce délai : ses processus avec lui.
-      processGraceMs: this.options.lostAfterMs ?? 30_000,
+      processGraceMs: this.lostAfterMs,
     })
     if (pid !== undefined) db.update(runnerHosts).set({ pid }).where(eq(runnerHosts.key, key)).run()
     return host
@@ -596,6 +634,9 @@ export class RunnerHosts {
         }
         greeted = true
         host.protocol = message.protocol
+        host.flow = message.features?.includes(RUNNER_FEATURES.flow) ?? false
+        // Les acquittements partis vers la connexion précédente sont perdus : les fenêtres repartent de zéro.
+        for (const input of host.inputs.values()) releaseInput(input)
         host.logs ??= new LogIntake(host.key, { sink: this.options.relayedLog })
         host.logs.version = message.version
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
@@ -639,7 +680,7 @@ export class RunnerHosts {
           link.send({ t: 'release', conversations: orphans })
         }
         this.reconcileProcesses(host, link, message.processes)
-        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq, features: [RUNNER_FEATURES.log] })
+        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq, features: [RUNNER_FEATURES.log, RUNNER_FEATURES.flow] })
         for (const waiter of host.waiters.splice(0)) waiter()
         return
       }
@@ -670,13 +711,26 @@ export class RunnerHosts {
         case 'log':
           host.logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
           return
-        case 'process.output':
+        case 'process.output': {
           // Un processus inconnu est un processus déjà fini ou relâché : sa sortie est en retard.
-          host.processes.get(message.id)?.output(message.stream, Buffer.from(message.data, 'base64'))
+          const sink = host.processes.get(message.id)
+          if (!sink) return
+          const data = Buffer.from(message.data, 'base64')
+          sink.output(message.stream, data, () => this.ackOutput(host, link, message.id, data.length))
           return
+        }
         case 'process.data':
           host.processes.get(message.id)?.data(message.data)
+          // Un terminal lit sa sortie aussitôt.
+          this.ackOutput(host, link, message.id, message.data.length)
           return
+        case 'process.ack': {
+          const input = host.inputs.get(message.id)
+          if (!input) return
+          input.unacked = Math.max(0, input.unacked - message.bytes)
+          if (input.unacked < RUNNER_PROCESS_WINDOW) for (const written of input.waiting.splice(0)) written()
+          return
+        }
         case 'process.exit': {
           const sink = host.processes.get(message.id)
           if (!sink) return
@@ -698,7 +752,7 @@ export class RunnerHosts {
       this.commit(host)
       link.fail()
       host.link = null
-      host.lostTimer = setTimeout(() => this.lose(host), this.options.lostAfterMs ?? 30_000)
+      host.lostTimer = setTimeout(() => this.lose(host), this.lostAfterMs)
       host.lostTimer.unref()
     })
   }
@@ -722,6 +776,12 @@ export class RunnerHosts {
         signal === undefined ? { code: null, signal: null, error: new Error('The runner host lost this process.') } : { code: null, signal },
       )
     }
+  }
+
+  /** Rend à l'hôte la lecture de ces octets de sortie, s'il attend des acquittements. */
+  private ackOutput(host: HostRecord, link: HostLink, id: string, bytes: number): void {
+    if (!host.flow || bytes === 0 || host.link !== link || !host.processes.has(id)) return
+    link.send({ t: 'process.ack', id, bytes })
   }
 
   private scheduleCommit(host: HostRecord): void {
@@ -799,6 +859,17 @@ export class RunnerHosts {
       remote?.runner.lost('The runner host of this session stopped answering.')
     }
   }
+}
+
+/** L'entrée d'un processus d'un hôte : ce qu'il n'a pas acquitté, et qui attend pour écrire la suite. */
+interface InputWindow {
+  unacked: number
+  waiting: Array<() => void>
+}
+
+function releaseInput(input: InputWindow): void {
+  input.unacked = 0
+  for (const written of input.waiting.splice(0)) written()
 }
 
 /** Les signaux après lesquels un processus est tenu pour tué, s'il est encore annoncé. */

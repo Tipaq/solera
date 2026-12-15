@@ -150,6 +150,9 @@ export interface ContainerHostRouting {
   alive(key: string): Promise<boolean>
 }
 
+/** Le préfixe des clés des hôtes de pod : `pod:<nom du pod>`. */
+export const POD_HOST_PREFIX = 'pod:'
+
 /**
  * Le partage des hôtes par clé : `machine`, lancé détaché à côté du serveur, qu'il joint
  * sur son port principal ; `pod:<nom>` (#652), que le conteneur du pod lance lui-même avec
@@ -165,7 +168,7 @@ export function runnerHostRouting(options: {
   /** Les hôtes des dev containers ; null sans Docker. */
   containers?: ContainerHostRouting | null
 }): RunnerHostRouting {
-  const pod = (key: string) => options.podUrl !== null && key.startsWith('pod:')
+  const pod = (key: string) => options.podUrl !== null && key.startsWith(POD_HOST_PREFIX)
   const container = (key: string) => !!options.containers?.handles(key)
   return {
     connectUrl: (key) => (pod(key) ? runnerConnectUrl(options.podUrl!) : container(key) ? options.containers!.connectUrl(key) : options.machineUrl),

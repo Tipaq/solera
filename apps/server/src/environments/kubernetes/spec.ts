@@ -411,7 +411,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
           // se retire à chaque pod, pour qu'une image repoussée par la CI arrive. Les
           // autres restent en cache, sans dépendre du registre à chaque démarrage.
           ...(plan.devcontainer.prebuilt ? {} : { imagePullPolicy: 'IfNotPresent' }),
-          command: ['/bin/sh', '-c', RUNNER_LAUNCHER, plan.runner.nodeDir, plan.runner.entry],
+          command: runnerCommand(plan.runner),
           workingDir: plan.workingDir ?? plan.workspace.mounts[0]?.mountPath ?? '/',
           env: Object.entries(plan.devcontainer.containerEnv).map(([name, value]) => ({ name, value })),
           ports: plan.devcontainer.forwardPorts.map((port) => ({ containerPort: port, protocol: 'TCP' })),
@@ -466,6 +466,19 @@ export function runnerSecretManifest(plan: Pick<PodPlan, 'namespace' | 'instance
     type: 'Opaque',
     stringData: { [RUNNER_BOOT_FILE]: JSON.stringify(boot) },
   }
+}
+
+/** La commande du dev container d'un pod : le lanceur de l'hôte, son Node et son bundle. */
+function runnerCommand(runner: Pick<PodRunnerPlan, 'nodeDir' | 'entry'>): string[] {
+  return ['/bin/sh', '-c', RUNNER_LAUNCHER, runner.nodeDir, runner.entry]
+}
+
+/**
+ * Le point d'entrée du bundle qu'un pod lance : le dernier argument de sa commande
+ * (`runnerCommand`), lanceur d'un Solera d'avant compris ; null sans commande.
+ */
+export function runnerEntryOf(command: string[] | undefined): string | null {
+  return command?.at(-1) ?? null
 }
 
 /** La cible que le conteneur a dite au début de sa sortie (`RUNNER_LAUNCHER`) ; null avant. */

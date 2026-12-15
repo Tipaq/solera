@@ -44,7 +44,10 @@ class TestEnvironment extends RelayedEnvironment {
   }
 }
 
-async function harness(t: TestContext, options: { protocol?: number; processGraceMs?: number; killAfterMs?: number; external?: boolean } = {}) {
+async function harness(
+  t: TestContext,
+  options: { protocol?: number; processGraceMs?: number; killAfterMs?: number; external?: boolean; withoutFeatures?: boolean } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-runner-processes-'))
   const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
@@ -67,10 +70,16 @@ async function harness(t: TestContext, options: { protocol?: number; processGrac
         processGraceMs: options.processGraceMs ?? boot.processGraceMs,
         killAfterMs: options.killAfterMs ?? 300,
       })
-      if (options.protocol !== undefined) {
-        const internals = host as unknown as { send(message: { t: string; protocol?: number }): boolean }
+      if (options.protocol !== undefined || options.withoutFeatures) {
+        const internals = host as unknown as { send(message: { t: string; protocol?: number; features?: string[] }): boolean }
         const send = internals.send.bind(host)
-        internals.send = (message) => send(message.t === 'hello' ? { ...message, protocol: options.protocol } : message)
+        internals.send = (message) => {
+          if (message.t !== 'hello') return send(message)
+          const hello = { ...message, ...(options.protocol !== undefined ? { protocol: options.protocol } : {}) }
+          // Un hôte d'avant #749, qui n'annonce rien.
+          if (options.withoutFeatures) delete hello.features
+          return send(hello)
+        }
       }
       started.push(host)
       host.connect()
@@ -306,6 +315,79 @@ test('une sortie qui déborde la file pendant une coupure : plus rien n’est ga
   // Le petit « fin » d'après le débordement n'est pas passé non plus : pas de sortie à trous.
   const output = sent.filter((message) => message.t === 'process.output').map((message) => Buffer.from(message.data!, 'base64').toString())
   assert.equal(output.join('').includes('fin'), false)
+})
+
+test("avec la contre-pression, l'hôte cesse de lire une sortie que le serveur n'acquitte pas, et la rend entière, avant sa fin (#749)", async () => {
+  const sent: { t: string; id?: string; data?: string }[] = []
+  const processes = new HostProcesses({ send: (message) => (sent.push(message), true), windowBytes: 1_000 })
+  processes.online(true)
+  processes.receive({ t: 'process.spawn', id: 'p', command: '/bin/sh', args: ['-c', 'head -c 200000 /dev/zero; echo fin'] })
+  const bytes = () => sent.filter((message) => message.t === 'process.output').reduce((sum, message) => sum + Buffer.from(message.data!, 'base64').length, 0)
+  await until(() => bytes() > 0, 'first output')
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  // Une lecture de plus, au plus, après la fenêtre : la sortie s'arrête là, et le processus attend.
+  const held = bytes()
+  assert.ok(held < 200_000, `${held} octets envoyés sans acquittement`)
+  assert.equal(sent.some((message) => message.t === 'process.exit'), false)
+  let acked = 0
+  await until(() => {
+    const total = bytes()
+    if (total > acked) processes.receive({ t: 'process.ack', id: 'p', bytes: total - acked })
+    acked = total
+    return sent.some((message) => message.t === 'process.exit')
+  }, 'exit once acknowledged', 10_000)
+  assert.equal(bytes(), 200_004)
+  assert.equal(sent.at(-1)?.t, 'process.exit')
+})
+
+test("avec la contre-pression, un lecteur lent fait attendre le processus, et un écrivain attend qu'il lise (#749)", async (t) => {
+  const { environment, dir } = await harness(t)
+  const marker = join(dir, 'fini')
+  const producer = environment.spawn({ command: '/bin/sh', args: ['-c', `head -c 4000000 /dev/zero; touch ${marker}`] })
+  producer.stdin.end()
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  // Personne ne lit : la fenêtre de l'hôte et le tube l'arrêtent bien avant la fin.
+  assert.equal(existsSync(marker), false)
+  let received = 0
+  producer.stdout.on('data', (data: Buffer) => (received += data.length))
+  assert.deepEqual(await producer.exit, { code: 0, signal: null })
+  await until(() => received === 4_000_000, 'all of the output')
+  assert.ok(existsSync(marker))
+
+  const consumer = environment.spawn({ command: '/bin/sh', args: ['-c', 'sleep 0.6; wc -c'] })
+  let counted = ''
+  consumer.stdout.on('data', (data: Buffer) => (counted += data.toString()))
+  const started = Date.now()
+  const written = new Promise<number>((resolve) => consumer.stdin.write(Buffer.alloc(3_000_000), () => resolve(Date.now() - started)))
+  consumer.stdin.end()
+  // Au-delà de la fenêtre, l'écriture attend que le processus prenne son entrée.
+  assert.ok((await written) >= 400, 'the write waits for the reader')
+  await consumer.exit
+  assert.equal(counted.trim(), '3000000')
+})
+
+test("un hôte qui n'annonce pas la contre-pression n'en reçoit aucun acquittement, et l'écriture n'attend pas (#749)", async (t) => {
+  const { environment } = await harness(t, { withoutFeatures: true })
+  const child = environment.spawn({ command: '/bin/sh', args: ['-c', 'sleep 0.6; wc -c'] })
+  let counted = ''
+  child.stdout.on('data', (data: Buffer) => (counted += data.toString()))
+  const started = Date.now()
+  const written = new Promise<number>((resolve) => child.stdin.write(Buffer.alloc(3_000_000), () => resolve(Date.now() - started)))
+  child.stdin.end()
+  assert.ok((await written) < 400, 'nothing to wait for')
+  assert.deepEqual(await child.exit, { code: 0, signal: null })
+  assert.equal(counted.trim(), '3000000')
+})
+
+test("face à un serveur qui ne l'annonce pas, l'hôte n'envoie aucun acquittement et lit toute la sortie (#749)", async () => {
+  const sent: { t: string }[] = []
+  const processes = new HostProcesses({ send: (message) => (sent.push(message), true), windowBytes: 1_000 })
+  processes.online(false)
+  processes.receive({ t: 'process.spawn', id: 'p', command: '/bin/sh', args: ['-c', 'cat; head -c 200000 /dev/zero'] })
+  processes.receive({ t: 'process.stdin', id: 'p', data: Buffer.from('x').toString('base64') })
+  processes.receive({ t: 'process.end', id: 'p' })
+  await until(() => sent.some((message) => message.t === 'process.exit'), 'exit without acknowledgements')
+  assert.equal(sent.some((message) => message.t === 'process.ack'), false)
 })
 
 test("l'hôte d'un pod n'est jamais lancé par le serveur : il vient avec le boot de `provision`, que son Secret garde (#652)", async (t) => {

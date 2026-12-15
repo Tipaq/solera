@@ -34,10 +34,12 @@ rules:
     verbs: ["list"]
   # Un Secret par pod, créé avant lui, monté en lecture seule pour son hôte de runner,
   # rattaché à lui (patch : ownerReferences) et supprimé avec lui (#652). Ni list ni
-  # watch : Solera ne relit que celui d'un pod qu'il retrouve.
+  # watch : Solera ne relit que celui d'un pod qu'il retrouve. deletecollection : au
+  # démarrage, les Secrets des pods confinés qu'un serveur arrêté a laissés, par leurs
+  # labels, sans les lire.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "create", "patch", "delete"]
+    verbs: ["get", "create", "patch", "delete", "deletecollection"]
   {{- if .Values.environments.previewTag }}
   - apiGroups: [""]
     resources: ["services"]

@@ -1,7 +1,8 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createServer, type Server, type Socket } from 'node:net'
 import { promisify } from 'node:util'
 import type { ForwardedPortDto } from '@solera/protocol'
+import type { Process } from '../process.js'
 
 const run = promisify(execFile)
 
@@ -219,6 +220,12 @@ interface Forward {
  * pas plus qu'avant. Un port pris sur l'hôte reçoit le numéro libre suivant, sauf
  * `requireLocalPort`, qui le laisse non redirigé, avec l'erreur.
  */
+/**
+ * Lance l'outil de relais dans le conteneur, ses flux branchés sur la connexion : par
+ * l'hôte de runner du conteneur (#749), comme tout ce qui y tourne.
+ */
+export type RelayLauncher = (argv: string[]) => Process
+
 export class PortForwarder {
   private readonly forwards = new Map<number, Forward>()
   /** L'outil de relais ; null quand le conteneur n'en a aucun, absent tant qu'on ne sait pas. */
@@ -237,6 +244,7 @@ export class PortForwarder {
     readonly containerId: string,
     private readonly docker: string,
     private readonly config: PortsConfig,
+    private readonly launch: RelayLauncher,
     private readonly options: { pollMs?: number; onGone?: () => void } = {},
   ) {}
 
@@ -428,7 +436,7 @@ export class PortForwarder {
     socket.pause()
     void this.relayCommand().then((relay) => {
       if (!relay) socket.destroy()
-      else relaySocket(socket, this.docker, this.containerId, relay, entry.address, entry.containerPort)
+      else relaySocket(socket, this.launch, relay, entry.address, entry.containerPort)
     })
   }
 
@@ -463,23 +471,27 @@ export async function findRelay(docker: string, containerId: string): Promise<st
 }
 
 /**
- * Branche une connexion de l'hôte sur `address:port` **dans** le conteneur, par un
- * `docker exec` de l'outil `relay` (`findRelay`). La connexion doit être en pause.
+ * Branche une connexion de l'hôte sur `address:port` **dans** le conteneur, par l'outil
+ * `relay` (`findRelay`) que `launch` y lance. La connexion doit être en pause. La
+ * contre-pression suit les tubes : un client lent fait attendre le relais.
  */
-export function relaySocket(socket: Socket, docker: string, containerId: string, relay: string, address: string, port: number): void {
+export function relaySocket(socket: Socket, launch: RelayLauncher, relay: string, address: string, port: number): void {
   if (socket.destroyed) return
-  const child = spawn(docker, ['exec', '-i', containerId, ...RELAYS[relay]!(address, port)], {
-    stdio: ['pipe', 'pipe', 'ignore'],
-    windowsHide: true,
-  })
+  let child: Process
+  try {
+    child = launch(RELAYS[relay]!(address, port))
+  } catch {
+    // Pas d'hôte pour le conteneur (arrêté, ou pas encore prêt) : la connexion est refusée.
+    socket.destroy()
+    return
+  }
   socket.pipe(child.stdin)
   child.stdout.pipe(socket)
   socket.resume()
   child.stdin.on('error', () => undefined)
   socket.on('error', () => child.kill())
   socket.on('close', () => child.kill())
-  child.on('error', () => socket.destroy())
-  child.on('exit', () => socket.end())
+  void child.exit.then((exit) => (exit.error ? socket.destroy() : socket.end()))
 }
 
 function closeServers(entry: Forward): void {

@@ -1,7 +1,7 @@
 import { createServer, type AddressInfo } from 'node:net'
 import { posix } from 'node:path'
 import type { SpawnRequest } from '../provider.js'
-import { findRelay, relaySocket } from './ports.js'
+import { findRelay, relaySocket, type RelayLauncher } from './ports.js'
 
 /** Le dev container d'un projet, une fois démarré : ce qu'il faut pour y lancer un processus. */
 
@@ -101,13 +101,15 @@ export function containerUrlOfHost(container: Pick<RunningContainer, 'hostAddres
 /**
  * Un serveur de la boucle locale du conteneur, relayé sur celle de l'hôte : sous
  * Docker Desktop, l'adresse du conteneur n'est pas joignable de l'hôte, et le CLI
- * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion passe par
- * un `docker exec`, comme les ports du projet (`PortForwarder`).
+ * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion lance un
+ * relais par `launch`, l'hôte de runner du conteneur, comme les ports du projet
+ * (`PortForwarder`).
  */
 export async function containerUrlFromHost(
   docker: string,
   container: Pick<RunningContainer, 'id' | 'hostAddress'>,
   url: string,
+  launch: RelayLauncher,
 ): Promise<{ url: string; close(): void }> {
   const parsed = new URL(url)
   const identity = { url, close: () => undefined }
@@ -121,7 +123,7 @@ export async function containerUrlFromHost(
   const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
   const server = createServer((socket) => {
     socket.pause()
-    relaySocket(socket, docker, container.id, relay, address === 'localhost' ? '127.0.0.1' : address, port)
+    relaySocket(socket, launch, relay, address === 'localhost' ? '127.0.0.1' : address, port)
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

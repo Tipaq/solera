@@ -34,7 +34,7 @@ export function fakePodRunners(answer: (spec: HostProcessSpec, stdin: string) =>
         end: () =>
           setImmediate(() => {
             const result = answer(spec, call.stdin)
-            if (result.stdout) sink.output('stdout', Buffer.from(result.stdout))
+            if (result.stdout) sink.output('stdout', Buffer.from(result.stdout), () => undefined)
             finish({ code: result.code, signal: null })
           }),
         resize: () => undefined,

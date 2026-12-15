@@ -82,7 +82,7 @@ export class HostedDevcontainer extends RelayedEnvironment {
   }
 
   urlFromHost(url: string): Promise<{ url: string; close(): void }> {
-    return containerUrlFromHost(this.docker, this.container, url)
+    return containerUrlFromHost(this.docker, this.container, url, ([command = '', ...args]) => this.spawn({ command, args }))
   }
 
   /** Un shell de l'hôte devient celui du conteneur ; sans dossier, celui du projet. */

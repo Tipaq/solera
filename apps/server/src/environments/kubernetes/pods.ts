@@ -65,6 +65,7 @@ import {
   resolveContainerEnv,
   RUNNER_BOOT_FILE,
   RUNNER_VOLUME,
+  runnerEntryOf,
   runnerSecretManifest,
   runsInPods,
   subPathOf,
@@ -572,10 +573,13 @@ export class PodEnvironments implements ProjectContainers {
     if (this.settings.sealed) {
       const policies = await this.api.request<{ items: { metadata: { name: string } }[] }>(
         'GET',
-        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)}`,
+        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${selector}`,
       )
       await Promise.all((policies?.items ?? []).map((policy) => this.removeSealedPolicy(policy.metadata.name)))
     }
+    // Les Secrets du boot que leur pod n'a pas emportés : un serveur mort entre la création
+    // de l'un et de l'autre. Supprimés par leurs labels, sans `list`, qui les lirait tous.
+    await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/secrets?labelSelector=${selector}`, undefined, { missingOk: true })
     return orphans.length
   }
 
@@ -933,7 +937,7 @@ export class PodEnvironments implements ProjectContainers {
       }
     } else {
       log(`Using the pod ${name}, already in ${this.namespace}`)
-      const entry = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.command?.[4]
+      const entry = runnerEntryOf(existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.command)
       const current = await runners.bundle.ensureBundle().catch(() => null)
       if (entry && current && entry !== current) {
         log('This pod runs the runner host of an earlier Solera: restart it from Services to update it.')

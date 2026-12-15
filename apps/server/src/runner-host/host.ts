@@ -167,6 +167,7 @@ export class RunnerHost {
         version: this.options.version,
         conversations: this.conversations(),
         processes: this.processes.ids(),
+        features: [RUNNER_FEATURES.flow],
       })
     })
     socket.addEventListener('message', (message) => {
@@ -251,7 +252,8 @@ export class RunnerHost {
         this.relay.setOpen(message.features?.includes(RUNNER_FEATURES.log) ?? false)
         // La sortie des processus gardée pendant la coupure ; le serveur a déjà relâché,
         // avant son `welcome`, ceux qu'il ne connaît plus.
-        this.processes.online()
+        // Un serveur plus ancien couperait la connexion sur un `process.ack` (#749).
+        this.processes.online(message.features?.includes(RUNNER_FEATURES.flow) ?? false)
         return
       }
       case 'ack':
@@ -266,6 +268,7 @@ export class RunnerHost {
       case 'process.resize':
       case 'process.kill':
       case 'process.release':
+      case 'process.ack':
         this.processes.receive(message)
         return
       case 'call': {

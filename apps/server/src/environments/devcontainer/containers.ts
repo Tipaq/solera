@@ -40,7 +40,7 @@ import { ContainerRunnerHosts, HostedDevcontainer } from './hosted.js'
 import { RunnerBundle } from './runner-bundle.js'
 import { ContainerRefusal } from './refusal.js'
 import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
-import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
+import { PortForwarder, portsConfigOf, type PortsConfig, type RelayLauncher } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
 import { devcontainerTrust, type DevcontainerTrust } from './trust.js'
 import { composeFilesOf, devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
@@ -440,6 +440,14 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
+   * Les relais de ports d'un conteneur, lancés par son hôte de runner (#749) : son hôte
+   * est prêt avant la première connexion, qui suit le démarrage.
+   */
+  private relayLauncher(container: RunningContainer, environment: ExecutionEnvironment): RelayLauncher {
+    return ([command = '', ...args]) => this.containerProvider(container, environment).spawn({ command, args })
+  }
+
+  /**
    * Prépare l'hôte de runner d'un conteneur démarré, une fois : sa cible, son Node et le
    * bundle, montés ou copiés dans le conteneur. Il n'est lancé qu'au premier processus.
    * Sans lui, rien ne tourne dans le conteneur : un échec (un serveur sous tsx, sans
@@ -527,7 +535,7 @@ export class Devcontainers implements ProjectContainers {
       await this.probe(container)
       // Connu avant ses redirections de ports, que le conteneur d'une session confinée reprend.
       this.startups.set(project.id, container)
-      await this.forward(project.id, container.id, portsConfigOf(configuration))
+      await this.forward(project.id, container, portsConfigOf(configuration))
       return container
     } catch (err) {
       if (err instanceof ContainerRefusal) throw err
@@ -549,11 +557,11 @@ export class Devcontainers implements ProjectContainers {
    * Sert les ports du conteneur sur l'hôte, pour l'aperçu web (#141). Un conteneur
    * recréé remplace les redirections du précédent ; un conteneur arrêté les relâche.
    */
-  private async forward(projectId: string, containerId: string, config: PortsConfig): Promise<void> {
+  private async forward(projectId: string, container: RunningContainer, config: PortsConfig): Promise<void> {
     const previous = this.ports.get(projectId)
-    if (previous?.containerId === containerId) return
+    if (previous?.containerId === container.id) return
     await previous?.close()
-    const forwarder = new PortForwarder(containerId, this.tools.docker(), config, {
+    const forwarder = new PortForwarder(container.id, this.tools.docker(), config, this.relayLauncher(container, DEVCONTAINER_ENVIRONMENT), {
       onGone: () => {
         if (this.ports.get(projectId) === forwarder) this.ports.delete(projectId)
       },
@@ -719,7 +727,12 @@ export class Devcontainers implements ProjectContainers {
       container.env = { ...container.env, ...spec.plan.env }
       await this.linkHome(container, spec.plan.homeLinks)
       await this.hostRunner(container, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
-      ports = new PortForwarder(container.id, this.tools.docker(), portsConfigOf(config.configuration))
+      ports = new PortForwarder(
+        container.id,
+        this.tools.docker(),
+        portsConfigOf(config.configuration),
+        this.relayLauncher(container, DEVCONTAINER_WORKSPACE_ENVIRONMENT),
+      )
       await ports.start()
       return { label: id, container, composeCopy, ports }
     } catch (err) {

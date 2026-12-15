@@ -224,6 +224,16 @@ test("le pod d'un terminal confiné démarre, sur l'image par défaut sans devco
   assert.equal(cluster.secrets.at(-1)?.method, 'DELETE')
 })
 
+test("au démarrage, le ménage des pods confinés emporte aussi les Secrets qu'un serveur mort a laissés sans pod", async (t) => {
+  const v = volumes()
+  t.after(v.cleanup)
+  const cluster = fakeCluster(v, (path) => String(lstatSync(path).ino))
+  assert.equal(await cluster.pods.sweepEphemeral(), 0)
+  const [sweep] = cluster.secrets
+  assert.equal(sweep?.method, 'DELETE')
+  assert.match(decodeURIComponent(sweep!.name), /^secrets\?labelSelector=solera\.dev\/instance=[\w-]+,solera\.dev\/confined$/)
+})
+
 test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod avant qu'une commande y tourne", async (t) => {
   const v = volumes()
   t.after(v.cleanup)

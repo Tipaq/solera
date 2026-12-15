@@ -1,4 +1,5 @@
 import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { POD_HOST_PREFIX } from '../../runner-hosts/launcher.js'
 import type { HostProcessRelay, HostProcessSpec } from '../../runner-hosts/registry.js'
 import { withoutHostBindings } from '../confined/plan.js'
 import type { LinuxTarget } from '../devcontainer/agents.js'
@@ -26,7 +27,7 @@ export interface RunningPod {
 
 /** La clé de l'hôte de runner d'un pod dans le registre des hôtes. */
 export function podRunnerKey(podName: string): string {
-  return `pod:${podName}`
+  return `${POD_HOST_PREFIX}${podName}`
 }
 
 /**
