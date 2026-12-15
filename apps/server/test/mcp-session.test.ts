@@ -97,7 +97,7 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   const { app } = await mcpApp(t, db, dbPath, sessions.mcpTokens)
   const client = mcpClient(app, token!)
   const names = await client.toolNames()
-  assert.ok(names.includes('read_memory'))
+  assert.ok(names.includes('write_memory'))
   assert.ok(names.includes('write_cards'))
   assert.ok(!names.includes('request_card_change'))
   assert.ok(!names.includes('create_project'))
@@ -113,7 +113,7 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   assert.notDeepEqual(other.transport, builtin.transport)
   if (other.transport.type === 'stdio') return
   const narrowedClient = mcpClient(app, /^Bearer (\S+)$/.exec(other.transport.headers.Authorization!)![1]!)
-  assert.ok(!(await narrowedClient.toolNames()).includes('read_memory'))
+  assert.ok(!(await narrowedClient.toolNames()).includes('write_memory'))
 })
 
 test('session : serveur coupé, ni entrée ni jeton', async (t) => {

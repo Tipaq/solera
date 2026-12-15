@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod4'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, memoryFileSchema } from '@solera/protocol'
@@ -7,7 +7,7 @@ import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mc
 import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } from './store.js'
 
 /**
- * `read_memory` et `write_memory`, qui retire aussi une note (#366), servis par le serveur (ADR 0004). Le
+ * `write_memory`, qui retire aussi une note (#366), servi par le serveur (ADR 0004). Le
  * dossier est celui que la portée du jeton désigne (`McpSessionScope.memoryDir`), lu et
  * écrit sur l'hôte.
  */
@@ -45,46 +45,8 @@ function memoryLabel({ caller, project }: McpToolContext): string {
 
 const UNAVAILABLE = "La mémoire n'est pas disponible dans cette session."
 
+/** La lecture se fait avec `cat` (le prompt le dit) ; ici, seulement pour savoir si une note existe. */
 const readNote = (dir: string, file: string) => readFile(join(dir, file), 'utf8').catch(() => null)
-
-/** Les notes de la mémoire, index d'abord. */
-async function memoryFiles(dir: string): Promise<string[]> {
-  const names = await readdir(dir).catch(() => [] as string[])
-  return names
-    .filter((name) => memoryFileSchema.safeParse(name).success)
-    .sort((a, b) => (a === MEMORY_INDEX_FILE ? -1 : b === MEMORY_INDEX_FILE ? 1 : a.localeCompare(b)))
-}
-
-const READ_DESCRIPTION =
-  "Lit la mémoire de ce projet, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus."
-
-export const readMemoryTool = defineTool({
-  name: 'read_memory',
-  description: READ_DESCRIPTION,
-  family: 'agentMemory',
-  listedFor: forFreeThread(READ_DESCRIPTION),
-  schema: z.object({ file: z.string().describe("Note à lire. Omettre pour l'index.").optional() }),
-  handler: async (args, ctx) => {
-    const dir = memoryDir(ctx)
-    if (!dir) return toolText(UNAVAILABLE, true)
-    const file = args.file?.trim() ?? ''
-    if (file) {
-      const content = memoryFileSchema.safeParse(file).success ? await readNote(dir, file) : null
-      if (content === null) return toolText(`Aucune note « ${file} ». read_memory sans \`file\` les liste.`, true)
-      return toolText(content)
-    }
-    const files = await memoryFiles(dir)
-    if (files.length === 0) return toolText(`Mémoire vide (${dir}).`)
-    const index = await readNote(dir, MEMORY_INDEX_FILE)
-    return toolText(
-      [
-        `Mémoire ${memoryLabel(ctx)}, dans ${dir} :`,
-        index ? `${MEMORY_INDEX_FILE} :\n\n${index.trim()}` : `Pas de ${MEMORY_INDEX_FILE}.`,
-        `Notes : ${files.filter((candidate) => candidate !== MEMORY_INDEX_FILE).join(', ') || 'aucune'}.`,
-      ].join('\n\n'),
-    )
-  },
-})
 
 const WRITE_DESCRIPTION =
   "Écrit une note dans la mémoire de ce projet, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. `delete: true` retire une note devenue fausse ou sans objet, et sa ligne de l'index. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md."
@@ -124,11 +86,10 @@ export const writeMemoryTool = defineTool({
   },
 })
 
-export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool]
+export const MEMORY_TOOLS = [writeMemoryTool]
 
 const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes sessions libres.'
 
 export const MEMORY_GLOBAL_TOOLS = [
-  globalVariant(readMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
   globalVariant(writeMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY, writes: true }),
 ]

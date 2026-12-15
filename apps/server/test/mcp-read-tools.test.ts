@@ -73,14 +73,14 @@ test('lectures : le même catalogue, mémoire, design system et fil libre compri
   for (const name of ['search_history', 'read_conversation', 'list_sessions', 'count_active_sessions', 'find_file_edits', 'list_cards', 'read_card', 'manage_actions', 'read_instructions']) {
     assert.ok(plain.includes(name), name)
   }
-  assert.ok(!plain.includes('read_memory') && !plain.includes('list_components'))
+  assert.ok(!plain.includes('write_memory') && !plain.includes('list_components'))
   const full = await sameCatalog(
     h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir, designSystemState: join(h.dir, 'ds.json') })),
   )
-  for (const name of ['read_memory', 'list_components', 'read_component', 'show_prototype']) assert.ok(full.includes(name), name)
-  // Un fil libre lit la mémoire de ses fils libres, et la partie globale de SOLERA.md sans `scope`.
+  for (const name of ['write_memory', 'list_components', 'read_component', 'show_prototype']) assert.ok(full.includes(name), name)
+  // Un fil libre lit la partie globale de SOLERA.md sans `scope`.
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', memoryDir, designSystemState: join(h.dir, 'ds.json') })))
-  assert.deepEqual(free.filter((name) => name.startsWith('read_')).sort(), ['read_instructions', 'read_memory'])
+  assert.deepEqual(free.filter((name) => name.startsWith('read_')).sort(), ['read_instructions'])
 })
 
 test('search_history et read_conversation : mêmes réponses, fil long compris', async (t) => {
@@ -222,7 +222,7 @@ test('list_cards et read_card : mêmes réponses, liens et notes compris', async
   await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'plain' })), 'read_card', { number: 1 })
 })
 
-test('list_actions, read_memory et read_instructions : mêmes réponses', async (t) => {
+test('list_actions et read_instructions : mêmes réponses', async (t) => {
   const h = await harness(t)
   h.conversation('author')
   h.conversation('free', { projectId: null })
@@ -239,21 +239,6 @@ test('list_actions, read_memory et read_instructions : mêmes réponses', async 
   action('a4', { cadence: JSON.stringify({ kind: 'once', at: Date.UTC(2026, 11, 5) }), onDemand: false })
   action('a5', { cadence: '{illisible', kind: 'service', placement: 'root' })
   assert.match((await sameCall(author, 'list_actions', {})).text, /placement `branch` : toujours sur `main`/)
-
-  await sameCall(author, 'read_memory', {})
-  await mkdir(memoryDir)
-  await sameCall(author, 'read_memory', {})
-  await writeFile(join(memoryDir, 'port.md'), '---\nname: port\n---\n5174.')
-  await writeFile(join(memoryDir, 'notes.txt'), 'ignoré')
-  await sameCall(author, 'read_memory', {})
-  await writeFile(join(memoryDir, 'MEMORY.md'), '- [port](port.md)\n\n')
-  await writeFile(join(memoryDir, 'a.md'), 'A.')
-  assert.match((await sameCall(author, 'read_memory', {})).text, /Notes : a\.md, port\.md\.$/)
-  await sameCall(free, 'read_memory', {})
-  await sameCall(author, 'read_memory', { file: 'port.md' })
-  await sameCall(author, 'read_memory', { file: ' absent.md ' })
-  await sameCall(author, 'read_memory', { file: '../secret.md' })
-  await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir: join(h.dir, 'nulle-part') })), 'read_memory', {})
 
   await sameCall(author, 'read_instructions', {})
   h.db.insert(instructions).values([

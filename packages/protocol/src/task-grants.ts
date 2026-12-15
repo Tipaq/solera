@@ -62,7 +62,6 @@ const READ_ONLY_SOLERA_MCP = new Set([
   'find_file_edits',
   'count_active_sessions',
   'read_instructions',
-  'read_memory',
   'list_components',
   'read_component',
 ])
