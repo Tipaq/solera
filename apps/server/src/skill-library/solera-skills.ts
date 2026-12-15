@@ -39,7 +39,9 @@ export function versionRef(version: string): string | null {
  * raté ne pose pas la marque : le démarrage suivant réessaie.
  */
 export async function installSoleraSkills(db: Db, sources: SkillSources, library: SkillLibrary): Promise<string[]> {
-  if (db.select().from(appSettings).where(eq(appSettings.key, MARKER)).get()) return renameSoleraSkills(sources, library)
+  if (db.select().from(appSettings).where(eq(appSettings.key, MARKER)).get()) {
+    return [...(await renameSoleraSkills(sources, library)), ...(await addLaterSoleraSkills(db, sources, library))]
+  }
 
   const installed: string[] = []
   const source = sources.list().find((row) => row.id === SOLERA_SKILLS_SOURCE_ID)
@@ -59,6 +61,7 @@ export async function installSoleraSkills(db: Db, sources: SkillSources, library
       } catch (err) {
         if (!(err instanceof HttpError && NAME_CONFLICTS.has(err.code))) throw err
       }
+      if (LATER_SOLERA_SKILLS.includes(entry.name)) markLater(db, entry.name)
     }
   }
   db.insert(appSettings).values({ key: MARKER, value: '1', updatedAt: Date.now() }).run()
@@ -112,4 +115,53 @@ async function renameSoleraSkills(sources: SkillSources, library: SkillLibrary):
     renamed.push(entry.name)
   }
   return renamed
+}
+
+/**
+ * Les skills que Solera a livrés après l'installation d'office : `delivery`, `work-on-card`
+ * et `split-into-cards`, que les consignes citent. Une instance déjà installée ne les a
+ * pas ; chacun est posé une fois, sa marque rangée à part pour qu'un désinstallé ne revienne
+ * pas. Un nouveau skill livré plus tard s'ajoute ici.
+ */
+export const LATER_SOLERA_SKILLS: readonly string[] = ['delivery', 'work-on-card', 'split-into-cards']
+
+const laterKey = (name: string) => `solera_skill_added:${name}`
+
+function markLater(db: Db, name: string) {
+  db.insert(appSettings)
+    .values({ key: laterKey(name), value: '1', updatedAt: Date.now() })
+    .onConflictDoNothing()
+    .run()
+}
+
+/**
+ * Pose ceux de `LATER_SOLERA_SKILLS` que l'instance n'a jamais reçus. Tant que le tag lu
+ * ne les a pas, ils restent à poser (rien n'est marqué). Un homonyme de l'instance reste le
+ * sien, et compte pour reçu. Rend les noms posés.
+ */
+async function addLaterSoleraSkills(db: Db, sources: SkillSources, library: SkillLibrary): Promise<string[]> {
+  const pending = LATER_SOLERA_SKILLS.filter((name) => !db.select().from(appSettings).where(eq(appSettings.key, laterKey(name))).get())
+  const source = sources.list().find((row) => row.id === SOLERA_SKILLS_SOURCE_ID)
+  if (pending.length === 0 || !source?.enabled) return []
+
+  const row = await sources.refresh(source, {})
+  const entries = sources.entries(row).filter((entry) => !entry.problem && posix.dirname(entry.path) === (row.subpath ?? '.'))
+  const added: string[] = []
+  for (const name of pending) {
+    const entry = entries.find((candidate) => candidate.name === name)
+    if (!entry) continue
+    try {
+      library.install(sources.files(row, entry.path), { scope: 'global', projectId: null }, null, {
+        sourceId: row.id,
+        path: entry.path,
+        commit: row.lastCommit!,
+        hash: entry.hash,
+      })
+      added.push(name)
+    } catch (err) {
+      if (!(err instanceof HttpError && NAME_CONFLICTS.has(err.code))) throw err
+    }
+    markLater(db, name)
+  }
+  return added
 }
