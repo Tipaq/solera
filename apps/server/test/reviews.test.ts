@@ -210,7 +210,7 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
 
   // Le briefing le dit aussi, chacune à sa façon.
   const brief = (id: string) => projectOverview(db, { projectId: 'project', conversationId: id, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief(AUTHOR), /request_review/)
+  assert.match(brief(AUTHOR), /skill `delivery`/)
   assert.match(brief(reviewer.id), /Tu es la revue/)
 
   const again = await call(AUTHOR, 'request_review', { pr: '42' })
@@ -361,8 +361,8 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief, /vers `parent\/6-jalon-vite`.*avec `open_pr`/)
-  assert.match(brief, /push_branch/)
+  assert.match(brief, /vers `parent\/6-jalon-vite`/)
+  assert.match(brief, /skill `delivery`/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {
