@@ -105,8 +105,6 @@ export function deriveStatus(facts: CardFacts, now: number): DerivedStatus {
     case 'reviewing':
     case 'changes':
       return ok('reviewing')
-    case 'escalated':
-      return blocked('escalated')
     case 'merge_failed':
       return blocked('merge_failed')
     case 'closed':

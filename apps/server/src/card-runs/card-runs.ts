@@ -68,16 +68,12 @@ const BLOCK_WORDS: Record<CardRunBlockReason, string> = {
   error: 'sa session est en erreur',
   interrupted: 'sa session a été interrompue',
   idle: 'sa session est au repos sans PR à fusionner',
-  escalated: 'sa revue a atteint son plafond de tours, et tu tranches',
   merge_failed: 'sa fusion dans la branche de la carte mère a échoué',
   review_closed: 'sa revue est close sans fusion',
 }
 
-/**
- * Raisons déjà signalées par ailleurs : une demande de permission notifie d'elle-même,
- * et le plafond de revue dépose une décision.
- */
-const ALREADY_NOTIFIED: ReadonlySet<CardRunBlockReason> = new Set(['awaiting_input', 'escalated'])
+/** Raisons déjà signalées par ailleurs : une demande de permission notifie d'elle-même. */
+const ALREADY_NOTIFIED: ReadonlySet<CardRunBlockReason> = new Set(['awaiting_input'])
 
 interface Facts {
   run: CardRunRow

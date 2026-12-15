@@ -401,7 +401,6 @@ export class AgentRequests {
           sessions,
           review.forge,
           (agent, project, userId) => this.launchConfig(agent, project, userId, {}),
-          decisions,
           review.token,
         )
       : undefined

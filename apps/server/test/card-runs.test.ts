@@ -195,7 +195,6 @@ test('jalon : l’état d’une carte se déduit de sa session et de sa revue', 
   assert.equal(of({ session: { status: 'awaiting_input' }, review: 'reviewing' }).blockReason, 'awaiting_input')
   assert.equal(of({ session: { status: 'idle' }, review: 'reviewing' }).status, 'reviewing')
   assert.equal(of({ session: { status: 'idle' }, review: 'to_merge' }).status, 'merging')
-  assert.equal(of({ session: { status: 'idle' }, review: 'escalated' }).blockReason, 'escalated')
   assert.equal(of({ session: { status: 'idle' }, review: 'merge_failed' }).blockReason, 'merge_failed')
   assert.equal(of({ session: { status: 'interrupted' }, review: 'changes' }).blockReason, 'interrupted')
   // Au repos sans PR : bloquée, sauf juste après le lancement.
@@ -333,8 +332,8 @@ test('jalon : une étape qui a déjà sa session ne se relance pas, une passée 
   assert.equal(sent.length, 2)
 })
 
-test('jalon : une revue au plafond bloque sans notification de plus', async (t) => {
-  const { db, launch, cardRuns, status, sessionOf, pushed, ids, setSession } = await harness(t)
+test('jalon : une fusion échouée bloque l’enfant', async (t) => {
+  const { db, launch, cardRuns, status, sessionOf, ids, setSession } = await harness(t)
   await launch({ concurrency: 1 })
   await cardRuns.sweep()
   setSession(11, 'idle')
@@ -347,10 +346,9 @@ test('jalon : une revue au plafond bloque sans notification de plus', async (t) 
     .run()
   await cardRuns.sweep()
   assert.equal(status()[11], 'reviewing')
-  db.update(cardReviews).set({ state: 'escalated' }).run()
+  db.update(cardReviews).set({ state: 'merge_failed' }).run()
   await cardRuns.sweep()
   assert.equal(status()[11], 'blocked')
-  assert.equal(pushed.length, 0, 'la décision du plafond a déjà prévenu')
   assert.equal(status()[13], 'working')
 })
 

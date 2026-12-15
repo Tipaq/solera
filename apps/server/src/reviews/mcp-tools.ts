@@ -30,7 +30,7 @@ function isReviewer(caller: McpCaller, app: AppContext): boolean {
 export const requestReviewTool = defineTool({
   name: 'request_review',
   description:
-    "Signale la PR que tu viens d'ouvrir pour ta carte, et lance sa revue : Solera lit la PR sur GitHub, vérifie qu'elle propose ta branche et qu'elle est poussée jusqu'à ton dernier commit, puis lance une session de revue dans ton arbre. Son verdict t'arrive en message ; s'il demande des corrections, corrige, commite, pousse et rappelle cet outil avec la même PR. Un commit déjà relu ne relance rien, et au-delà de trois tours l'utilisateur tranche. Ne fusionne jamais la PR toi-même.",
+    "Signale la PR que tu viens d'ouvrir pour ta carte, et lance sa revue : Solera lit la PR sur GitHub, vérifie qu'elle propose ta branche et qu'elle est poussée jusqu'à ton dernier commit, puis lance une session de revue dans ton arbre. Son verdict t'arrive en message ; s'il demande des corrections, corrige, commite, pousse et rappelle cet outil avec la même PR. Un commit déjà relu ne relance rien. Ne fusionne jamais la PR toi-même.",
   family: 'soleraMcp',
   offered: (caller, app) => projectSession(caller) && !isReviewer(caller, app),
   schema: z.object({
@@ -49,7 +49,7 @@ export const requestReviewTool = defineTool({
 export const submitReviewTool = defineTool({
   name: 'submit_review',
   description:
-    "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : la carte passe « à vérifier » et l'auteure est prévenue. `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
+    "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : l'auteure est prévenue (et Solera fusionne la PR d'une sous-carte dans la branche de sa carte mère). `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
   family: 'soleraMcp',
   offered: (caller, app) => projectSession(caller) && isReviewer(caller, app),
   schema: z.object({
