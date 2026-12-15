@@ -393,7 +393,12 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
 })
 
 /** Un `PodEnvironments` dont le pod créé « disparaît » aussitôt : son manifeste se lit. */
-function manifestPods(data: string, settings: Partial<PodSettings>, namespace: () => unknown = () => RESTRICTED_NAMESPACE) {
+function manifestPods(
+  data: string,
+  settings: Partial<PodSettings>,
+  namespace: () => unknown = () => RESTRICTED_NAMESPACE,
+  vault: string | null = null,
+) {
   const created: PodObject[] = []
   const api = {
     request: async (method: string, path: string, body?: unknown) => {
@@ -417,6 +422,7 @@ function manifestPods(data: string, settings: Partial<PodSettings>, namespace: (
       devcontainers: join(data, 'devcontainers'),
     } as Paths,
     (projectId) => (projectId === THREADS_POD_PROJECT ? ['alice'] : []),
+    () => vault,
   )
   const runners = fakePodRunners()
   pods.useRunnerHosts(runners.hosts, runners.bundle)
@@ -903,14 +909,15 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
   }
 })
 
-test('le pod des fils monte le vault à son chemin quand il est sur un volume, jamais le dossier de l’instance (#729)', async () => {
-  const data = mkdtempSync(join(tmpdir(), 'solera-pod-vault-'))
+test('le pod des fils monte le vault à son chemin sous le volume des projets, rien du dossier de l’instance (#729)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'solera-pod-vault-'))
   try {
-    const workspaceDir = join(data, 'workspace')
+    const data = join(root, 'data')
+    const workspaceDir = join(root, 'workspace')
     const vault = join(workspaceDir, 'notes')
     mkdirSync(vault, { recursive: true })
-    const { pods, created } = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' })
-    pods.vaultOf = () => vault
+    mkdirSync(data, { recursive: true })
+    const { pods, created } = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' }, undefined, vault)
     await assert.rejects(pods.prepare(pods.threads, { cwd: vault, userId: 'alice' }, false), /disappeared/)
     const manifest = created[0] as unknown as Manifest & { spec: { containers: { workingDir: string }[] } }
     const dev = manifest.spec.containers[0]!
@@ -918,18 +925,20 @@ test('le pod des fils monte le vault à son chemin quand il est sur un volume, j
     // Le vault n'est pas le projet du pod : son dossier de travail reste la racine.
     assert.equal(dev.workingDir, '/')
 
-    // Hors des deux volumes, ou contenant les données de Solera : dit, et pas monté.
-    assert.match(pods.vaultRefusal('/srv/notes') ?? '', /neither under/)
-    assert.match(pods.vaultRefusal(data) ?? '', /database/)
-    assert.match(pods.vaultRefusal(tmpdir()) ?? '', /database/)
-    assert.equal(pods.vaultRefusal(join(data, 'vault')), null)
-    const outside = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' })
-    outside.pods.vaultOf = () => data
-    await assert.rejects(outside.pods.prepare(outside.pods.threads, { cwd: join(data, 'threads', 'c1'), userId: 'alice' }, false), /disappeared/)
-    const mounts = (outside.created[0] as unknown as Manifest).spec.containers[0]!.volumeMounts
-    assert.ok(!mounts.some((mount) => mount.mountPath === data))
+    // Hors du volume des projets, dans les données de Solera ou les contenant : dit, et pas monté.
+    assert.match(pods.vaultRefusal('/srv/notes') ?? '', /not under/)
+    assert.match(pods.vaultRefusal(workspaceDir) ?? '', /not under/)
+    for (const inData of [data, root, join(data, 'vault'), join(data, 'claude-accounts'), join(data, 'container-homes', 'alice')]) {
+      assert.match(pods.vaultRefusal(inData) ?? '', /data folder/, inData)
+    }
+    const accounts = join(data, 'claude-accounts')
+    mkdirSync(accounts, { recursive: true })
+    const refused = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' }, undefined, accounts)
+    await assert.rejects(refused.pods.prepare(refused.pods.threads, { cwd: join(data, 'threads', 'c1'), userId: 'alice' }, false), /disappeared/)
+    const mounts = (refused.created[0] as unknown as Manifest).spec.containers[0]!.volumeMounts
+    assert.ok(!mounts.some((mount) => mount.mountPath === accounts))
   } finally {
-    rmSync(data, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

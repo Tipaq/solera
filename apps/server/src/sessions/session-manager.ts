@@ -299,8 +299,12 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     this.mcpTokens = new McpSessionTokens(db)
-    const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
-    if (pods) pods.vaultOf = () => vaultRoot(db, config)
+    const pods = PodEnvironments.inCluster(
+      config.paths,
+      config.server,
+      (projectId) => podUsersOf(db, projectId),
+      () => vaultRoot(db, config),
+    )
     const accounts = {
       usersOf: (projectId: string) => podUsersOf(db, projectId),
       accountHomesOf: (userId: string) => [
