@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
-import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, rename, rm, symlink } from 'node:fs/promises'
+import { closeSync, createWriteStream, mkdirSync, openSync } from 'node:fs'
+import { mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
@@ -12,6 +13,7 @@ import { detectChannel, installDir } from './channel.js'
 import { CURRENT_VERSION, compareVersions } from './version.js'
 import { verifyArchive } from './checksum.js'
 import type { ReleaseAsset, ReleaseChecker } from './release-checker.js'
+import { clearRollback, readCurrent, readRollback, switchCurrent, watchdogCommand, type WatchdogPlan } from './watchdog.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -26,6 +28,10 @@ const execFileAsync = promisify(execFile)
  * vérifie la somme de contrôle, on extrait dans un dossier de transit, puis on
  * bascule le lien `current` d'un `rename` atomique. Tant que la bascule n'a pas eu lieu, un échec laisse
  * l'installation intacte. Le redémarrage est délégué à systemd, ou à launchd sur macOS.
+ *
+ * Après la bascule, un chien de garde détaché (`watchdog.ts`) attend que la nouvelle
+ * version réponde sur `/api/health` ; sinon il remet `current` sur la version d'avant et
+ * redémarre le service, qui dit alors l'échec à l'interface.
  */
 export class UpdateExecutor {
   private status: UpdateStatus = {
@@ -39,7 +45,20 @@ export class UpdateExecutor {
   constructor(
     private readonly checker: ReleaseChecker,
     private readonly logger: FastifyBaseLogger,
-  ) {}
+    /** Ce que le chien de garde sonde après le redémarrage (`localHealthUrl`). */
+    private readonly healthUrl: () => string,
+    private readonly watchdog: { timeoutMs: number; intervalMs: number } = { timeoutMs: 120_000, intervalMs: 2000 },
+  ) {
+    // Revenu d'un retour arrière : À propos le montre jusqu'à la prochaine tentative. Une
+    // version qui a fini par arriver autrement (install.sh relancé) l'efface.
+    const rollback = detectChannel() === 'installer' ? readRollback(installDir()) : null
+    if (rollback && compareVersions(CURRENT_VERSION, rollback.target) >= 0) {
+      clearRollback(installDir())
+    } else if (rollback) {
+      const message = `${rollback.reason} Retour automatique à ${rollback.previous.replace(/^releases\//, '')}.`
+      this.status = { phase: 'failed', targetVersion: rollback.target, startedAt: rollback.at, log: [message], error: message }
+    }
+  }
 
   getStatus(): UpdateStatus {
     return this.status
@@ -69,6 +88,7 @@ export class UpdateExecutor {
       throw new UpdateError('asset_not_found', `No archive for this platform in release v${target}.`)
     }
 
+    clearRollback(installDir())
     this.status = {
       phase: 'downloading',
       targetVersion: target,
@@ -117,17 +137,19 @@ export class UpdateExecutor {
       this.append('Extraction terminée.')
 
       this.status = { ...this.status, phase: 'switching' }
-      const currentTmp = join(root, 'current.tmp')
-      await rm(currentTmp, { force: true })
-      await symlink(join('releases', `v${target}`), currentTmp)
-      // rename() écrase `current` atomiquement ; un unlink+symlink laisserait
-      // une fenêtre sans lien si le process meurt entre les deux.
-      await rename(currentTmp, join(root, 'current'))
+      // Le retour arrière du chien de garde : la cible d'avant la bascule.
+      const previous = await readCurrent(root)
+      await switchCurrent(root, join('releases', `v${target}`))
       this.append(`Version ${target} activée.`)
 
-      await this.pruneOldReleases(root, target)
+      await this.pruneOldReleases(root, target, previous)
 
       this.status = { ...this.status, phase: 'restarting' }
+      if (previous) {
+        this.startWatchdog({ installDir: root, previous, target, healthUrl: this.healthUrl(), ...this.watchdog })
+      } else {
+        this.append('Avertissement : aucune version précédente, pas de retour arrière possible.')
+      }
       this.append('Redémarrage du service…')
       this.scheduleRestart()
     } catch (err) {
@@ -198,16 +220,47 @@ export class UpdateExecutor {
     this.append('Module natif recompilé.')
   }
 
-  /** Garde la version courante et les deux précédentes, supprime le reste. */
-  private async pruneOldReleases(root: string, target: string): Promise<void> {
+  /**
+   * Garde la version courante et les deux précédentes, supprime le reste. Jamais celle
+   * d'avant la bascule : c'est le retour arrière du chien de garde.
+   */
+  private async pruneOldReleases(root: string, target: string, previous: string | null): Promise<void> {
     const entries = await readdir(join(root, 'releases'))
     const versions = entries
       .filter((name) => /^v\d+\.\d+\.\d+$/.test(name))
       .sort((a, b) => compareVersions(b, a))
     for (const name of versions.slice(3)) {
-      if (name === `v${target}`) continue
+      if (name === `v${target}` || previous === join('releases', name)) continue
       await rm(join(root, 'releases', name), { recursive: true, force: true })
       this.append(`Ancienne version ${name} supprimée.`)
+    }
+  }
+
+  /**
+   * Lance le chien de garde depuis la version qui tourne, qui reste sur le disque
+   * (`pruneOldReleases`). Un lancement raté ne bloque pas la mise à jour : il la laisse
+   * sans filet, et le dit.
+   */
+  private startWatchdog(plan: WatchdogPlan): void {
+    const url = import.meta.url
+    const entry = fileURLToPath(new URL(url.endsWith('.ts') ? '../cli/update-watchdog.ts' : './cli/update-watchdog.js', url))
+    const [command, ...args] = watchdogCommand(process.execPath, entry, plan)
+    const logDir = join(plan.installDir, 'tmp')
+    try {
+      mkdirSync(logDir, { recursive: true })
+      const log = openSync(join(logDir, 'update-watchdog.log'), 'a')
+      try {
+        const child = spawn(command!, args, { detached: true, stdio: ['ignore', log, log], env: process.env })
+        child.once('spawn', () => this.append('Chien de garde lancé : retour arrière si la nouvelle version ne répond pas.'))
+        child.once('error', (err) =>
+          this.append(`Avertissement : chien de garde non lancé (${err.message}), pas de retour arrière automatique.`),
+        )
+        child.unref()
+      } finally {
+        closeSync(log)
+      }
+    } catch (err) {
+      this.append(`Avertissement : chien de garde non lancé (${errorMessage(err)}), pas de retour arrière automatique.`)
     }
   }
 

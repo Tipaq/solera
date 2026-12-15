@@ -339,7 +339,9 @@ images on `ghcr.io/tipaq/solera` (`X.Y.Z`, and `X.Y.Z-workstation` with build to
 `.exe` installer for Windows, `.deb` and AppImage for Linux x64 and arm64), and a
 GitHub release with generated notes. The app
 shows the installed version, checks for newer releases, and on installer-based
-setups can update itself from the UI. The desktop app updates itself from the same
+setups can update itself from the UI: if the new version does not answer on
+`/api/health` within two minutes of the restart, it switches back to the previous
+one and says so. The desktop app updates itself from the same
 releases, through the `latest*.yml` files published next to its packages.
 
 ## Repository layout
