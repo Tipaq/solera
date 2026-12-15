@@ -13,7 +13,7 @@ import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
-import { endpointOf, sealedPolicy, type Endpoint, type SealedPolicyInput } from './sealed/policy.js'
+import { endpointOf, sealedPolicy, type SealedPolicyInput } from './sealed/policy.js'
 import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
@@ -35,7 +35,7 @@ export interface SealedNetwork {
  */
 type SealedState =
   | { phase: 'preparing' }
-  | { phase: 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string>; gateways: readonly Endpoint[] }
+  | { phase: 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string> }
   | { phase: 'closed' }
 
 /** Un processus lancé dans le bac à sable, et de quoi le tuer avec tout ce qu'il a lancé. */
@@ -141,7 +141,6 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       relay,
       launch: { socket, dir, socat: sealed.socat, port: SEALED_RELAY_PORT },
       env: clientEnv(proxyUrl, trust),
-      gateways: local,
     }
     // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : tout ce
     // qu'elle a lancé meurt, et plus rien ne démarre.
@@ -333,28 +332,23 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       // Après la préparation : tout passe par le proxy de la session, plus par celui de l'hôte.
       ...state?.env,
     })
+    // Un jeton changé depuis le scellement (un autre compte) aurait sa passerelle sur un
+    // port que la liste figée du proxy ne tient pas, et fermerait celle du premier : le
+    // lancement est refusé avant d'y toucher (#746).
+    const changed = state ? this.masked.changed(env) : null
+    if (changed) {
+      throw new EnvironmentUnavailableError(
+        this.environment,
+        `The ${changed.variable} of this sealed session changed after it was sealed, and its proxy only reaches the gateway of the first one: start a new session.`,
+        { code: 'sealed_credential_changed' },
+      )
+    }
     // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
-    const masked = (this.scope.masked ?? []).filter((entry) => env[entry.variable])
     try {
       await this.masked.apply(env)
     } catch (err) {
       const detail = (err as Error).message
       throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
-    }
-    // Un jeton changé depuis le scellement (un autre compte) a sa passerelle, sur un port
-    // que la liste figée du proxy ne tient pas : le CLI échouerait sans dire pourquoi.
-    if (state) {
-      const unknown = masked.find((entry) => {
-        const gateway = endpointOf(env[entry.baseUrlVariable]!)
-        return !state.gateways.some((known) => known.host === gateway.host && known.port === gateway.port)
-      })
-      if (unknown) {
-        throw new EnvironmentUnavailableError(
-          this.environment,
-          `The ${unknown.variable} of this sealed session changed after it was sealed, and its proxy only reaches the gateway of the first one: start a new session.`,
-          { code: 'sealed_credential_changed' },
-        )
-      }
     }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.

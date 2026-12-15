@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { openDatabase, runMigrations } from '@solera/db'
+import type { Backend } from '../src/environments/confined/backend.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
 import { claudeMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
@@ -252,7 +253,7 @@ test('srt, sealed pour de vrai (#412) : la passerelle de jetons passe par le pro
   assert.equal(direct.stdout.trim(), '403')
 })
 
-test('sealed (#746) : un jeton changé depuis le scellement est refusé avec son code, le proxy ne tenant pas le port de sa passerelle', async (t) => {
+test('sealed (#746) : un jeton changé depuis le scellement est refusé avec son code, sans toucher à la passerelle du premier', async (t) => {
   const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-changed-')))
   t.after(() => rm(base, { recursive: true, force: true }))
   const dataDir = await mkdtemp(join(tmpdir(), 'solera-sealed-ca-'))
@@ -261,13 +262,19 @@ test('sealed (#746) : un jeton changé depuis le scellement est refusé avec son
     { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: 'http://127.0.0.1:9', sentinelPrefix: 'sk-ant-oat01-' },
   ]
   const policy = { agent: 'claude' as const, mcp: { host: '127.0.0.1', port: 7517 } }
-  // Le refus tombe avant que srt ne compose quoi que ce soit : ni bwrap ni socat n'y servent.
-  const environment = new ConfinedEnvironment(linuxBackend, { ...workspaceScope(base), masked }, undefined, { policy, ca: sealedCa(dataDir), socat: '/usr/bin/socat' })
+  // Un moteur qui lance la commande telle quelle : seul compte ici ce que `wrap` lui donne.
+  const plain: Backend = { name: 'bwrap', coveredRoots: [], deniedRoots: [], wrap: async (_plan, _dirs, launch) => ({ command: launch.command, args: launch.args, detached: false }), done: () => undefined }
+  const environment = new ConfinedEnvironment(plain, { ...workspaceScope(base), masked }, undefined, { policy, ca: sealedCa(dataDir), socat: '/usr/bin/socat' })
   t.after(() => environment.close())
   await environment.open!()
   await environment.seal!({ CLAUDE_CODE_OAUTH_TOKEN: REAL })
-  await assert.rejects(
-    environment.exec({ command: 'true', args: [], cwd: base, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-un-autre-jeton' }, timeoutMs: 5_000 }),
-    (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'sealed_credential_changed',
-  )
+  const baseUrl = async (token: string) =>
+    (await environment.exec({ command: '/bin/sh', args: ['-c', 'echo "$ANTHROPIC_BASE_URL"'], cwd: base, env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: 5_000 })).stdout.trim()
+  const first = await baseUrl(REAL)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(baseUrl('sk-ant-oat01-un-autre-jeton'), (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'sealed_credential_changed')
+  }
+  // La passerelle du premier jeton reste la même, et répond encore.
+  assert.equal(await baseUrl(REAL), first)
+  assert.equal((await fetch(`${first}/v1/messages`)).status, 502)
 })

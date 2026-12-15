@@ -60,6 +60,17 @@ export class MaskedCredentials {
     }
   }
 
+  /**
+   * Le premier jeton masqué de `env` qui diffère de celui dont la passerelle est ouverte,
+   * sans rien démarrer ni fermer : une session `sealed` ne peut pas en changer (#746).
+   */
+  changed(env: Record<string, string>): MaskedCredential | null {
+    return this.masked.find((entry) => {
+      const known = this.gateways.get(entry.variable)
+      return env[entry.variable] && known && known.credential !== env[entry.variable]
+    }) ?? null
+  }
+
   async close(): Promise<void> {
     this.closed = true
     const open = [...this.gateways.values()]

@@ -1369,13 +1369,19 @@ export class SessionManager {
       ...input,
     })
     if (conversation.profile !== 'sealed') return scope
-    // Le MCP tel que le proxy de la session le joint, là où il tourne : sur l'hôte, ou
-    // dans le pod de Solera, sur sa boucle locale, au port des agents (#716).
-    const { server } = this.config
-    const mcp = this.environments.pods
-      ? { host: '127.0.0.1', port: server.agentPort || server.port }
-      : endpointOf(soleraUrlOnMachine(server))
+    const mcp = endpointOf(this.sealedMcpUrl())
     return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
+  }
+
+  /**
+   * Le MCP tel que le proxy d'une session `sealed` le joint, là où il tourne : dans le pod
+   * de Solera, sur sa boucle locale, au port des agents (#716) ; sur l'hôte, à l'adresse
+   * d'écoute de la machine, jamais `agentUrl` (#746). La portée l'ouvre, et le CLI d'une
+   * session scellée sur la machine le reçoit pour URL : les deux ne peuvent pas diverger.
+   */
+  private sealedMcpUrl(): string {
+    const { server } = this.config
+    return this.environments.pods ? `http://127.0.0.1:${String(server.agentPort || server.port)}` : soleraUrlOnMachine(server)
   }
 
   /**
@@ -1598,12 +1604,10 @@ export class SessionManager {
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
         })
         // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte. Scellée sur
-        // l'hôte, la session le joint par l'adresse que sa portée ouvre (`confinedScope`).
+        // la machine, la session le joint par l'adresse que sa portée ouvre.
         const { toolchain, profile } = launcher.environment.environment
         const sealedHere = toolchain === 'machine' && profile === 'sealed'
-        const baseUrl = launcher.environment.urlOfHost(
-          sealedHere ? soleraUrlOnMachine(this.config.server) : soleraUrlForAgents(this.config.server),
-        )
+        const baseUrl = launcher.environment.urlOfHost(sealedHere ? this.sealedMcpUrl() : soleraUrlForAgents(this.config.server))
         const builtin = builtinMcpServer({ baseUrl, token })
         return { ...resolved, servers: [...resolved.servers, builtin] }
       },
