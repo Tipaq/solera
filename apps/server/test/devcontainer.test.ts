@@ -220,8 +220,8 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal(environments.hasDevcontainer('p'), true)
-  // Le dev container, et sa version confinée : un conteneur à la session (#145).
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
+  // Le dev container, et ses versions confinée et scellée : un conteneur à la session (#145, #740).
+  assert.deepEqual(environments.choices('p').slice(-3), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT, { toolchain: 'devcontainer', profile: 'sealed' }])
   await environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT)
   await environments.assertAvailable('p', DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   // L'hôte ne se prépare pas, il n'a rien à démarrer.
@@ -251,7 +251,7 @@ test('un projet sans .devcontainer a le dev container que Solera lui garde, et c
   assert.equal(environments.hasDevcontainer('p'), false)
   await devcontainers.managed.write('p', defaultDevcontainerJson('Mon projet', workspace))
   assert.equal(environments.hasDevcontainer('p'), true)
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
+  assert.deepEqual(environments.choices('p').slice(-3), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT, { toolchain: 'devcontainer', profile: 'sealed' }])
   const managed = devcontainers.configOf(project)
   assert.equal(managed?.managed, true)
   assert.ok(managed.path.startsWith(join(dir, 'devcontainers', 'p')), 'hors du dépôt, dans les données de Solera')

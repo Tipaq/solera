@@ -22,6 +22,7 @@ export type EngineId =
   | 'pod-session'
   | 'bwrap-sealed'
   | 'pod-session-sealed'
+  | 'docker-session-sealed'
 
 /**
  * Le module qui porte un moteur (D7) : le découpage en modules activés par config viendra
@@ -263,6 +264,20 @@ export const ENGINES: readonly Engine[] = [
     launcher: 'session-container',
     runsOn: (platform) => platform.cluster,
     refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request) ?? sealedRelayRefusal(platform),
+  },
+  {
+    // Le conteneur de la session sur un réseau Docker `--internal`, son proxy dans le
+    // serveur, à la passerelle de ce réseau (#740). Docker Engine seulement : sous Docker
+    // Desktop, le serveur est hors de la VM de Docker et n'a pas d'adresse sur ce réseau.
+    id: 'docker-session-sealed',
+    version: 1,
+    toolchain: 'devcontainer',
+    module: 'docker',
+    guarantees: { ...SESSION_CONTAINER, ...SEALED },
+    prepares: true,
+    launcher: 'session-container',
+    runsOn: (platform) => dockerRunsOn(platform) && platform.os !== 'macos',
+    refuse: (_request, platform) => needsDevcontainer(platform),
   },
 ]
 

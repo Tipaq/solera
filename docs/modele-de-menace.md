@@ -49,6 +49,7 @@ la version et les garanties du moteur qui l'a lancée (D3).
 | `pod-session` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
 | `bwrap-sealed` v1 | `machine` | Linux, WSL | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | filtrée | oui | oui | oui |
 | `pod-session-sealed` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | aucune | oui | oui | oui |
+| `docker-session-sealed` v1 | `devcontainer` | Linux, WSL | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | aucune | oui | oui | oui |
 
 <!-- fin: garanties -->
 
@@ -75,7 +76,7 @@ manifeste qui convient l'emporte.
 | `machine.workspace` | `bwrap` | `bwrap` | `seatbelt` | refus `confinement_platform` | refus `machine_in_cluster` |
 | `devcontainer.workspace` | `docker-session` | `docker-session` | `docker-session` | refus `devcontainer_windows` | `pod-session` |
 | `machine.sealed` | `bwrap-sealed` | `bwrap-sealed` | refus `sealed_platform` | refus `confinement_platform` | refus `machine_in_cluster` |
-| `devcontainer.sealed` | refus `environment_unavailable` | refus `environment_unavailable` | refus `environment_unavailable` | refus `devcontainer_windows` | `pod-session-sealed` |
+| `devcontainer.sealed` | `docker-session-sealed` | `docker-session-sealed` | refus `sealed_docker_desktop` | refus `devcontainer_windows` | `pod-session-sealed` |
 
 <!-- fin: resolution -->
 
@@ -198,8 +199,30 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   l'agent. La commande ne tourne qu'une fois par session, à son premier démarrage : à une
   reprise, elle exécuterait, réseau ouvert, ce que l'agent a pu écrire dans le dépôt.
   Elle exécute donc ce que le dépôt contient à la création de la session.
-- **`sealed` n'existe pas encore sous macOS ni avec Docker** : la session est refusée
-  (`sealed_platform`, `environment_unavailable`).
+- **`sealed` n'existe pas encore sous macOS**, ni sur l'hôte (`sealed_platform`, #757)
+  ni sous Docker Desktop (`sealed_docker_desktop`) : le serveur y tourne hors de la VM
+  de Docker et n'a pas d'adresse sur le réseau interne d'un conteneur. Sous WSL, Docker
+  Desktop est refusé au démarrage du conteneur ; Docker Engine dans WSL convient.
+- **Sous Docker, le conteneur scellé est sur un réseau `--internal` à lui** (#740), où
+  il est branché dès son démarrage, à côté de celui de sa copie des services (ou du pont
+  par défaut) qui sert à sa préparation. Le scellement l'en débranche, avec ses services,
+  rebranchés sur son réseau interne sous leur nom : ils ne servent pas de relais. Il ne
+  lui reste que la passerelle de ce réseau, l'adresse de la machine, où le serveur sert
+  son proxy et une écoute des seuls hôtes de runner. Solera vérifie qu'il joint son proxy
+  et ne joint plus le serveur par son ancienne adresse avant de lancer l'agent.
+- **Un conteneur scellé ne joint pas le proxy d'une autre session.** Les écoutes de
+  chaque session sont des adresses de la machine, que Linux accepte quelle que soit
+  l'interface d'arrivée : chacune passe donc par un relais qui ne laisse entrer que
+  l'adresse de son conteneur sur son réseau interne, le pendant des NetworkPolicy des
+  pods. Un conteneur scellé qui demande NET_ADMIN ou toutes les capacités (une feature
+  de l'image) est refusé. NET_RAW, que Docker donne par défaut, reste : un agent root
+  peut forger ses paquets, mais une adresse usurpée ne reçoit pas les réponses, et le
+  réseau interne n'a pas de sortie.
+- **Un conteneur scellé joint encore les services de la machine qui écoutent sur toutes
+  ses adresses** (`0.0.0.0`), par la passerelle de son réseau interne : Docker ne filtre
+  pas ce qui va du conteneur vers l'hôte. Un proxy HTTP local ouvert sur toutes les
+  interfaces serait une sortie. Le serveur de Solera, s'il écoute partout, y est
+  joignable aussi : l'agent n'y gagne que ce que son jeton MCP lui permet déjà.
 - **Dans un cluster, chaque pod scellé a sa NetworkPolicy**, qui n'ouvre que le port du
   proxy de sa session : il ne joint pas celui d'une autre. Solera vérifie, avant de
   lancer l'agent, que le pod ne joint plus le pod de Solera en direct, et refuse la

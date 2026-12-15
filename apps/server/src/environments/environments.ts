@@ -373,7 +373,8 @@ export class Environments {
       case 'session-container': {
         if (!projectId || !project || !scope) return null
         if (engine.guarantees.network === 'open') return this.containers!.ephemeral(project, scope, agent)
-        return this.pods!.ephemeral(project, scope, agent, this.sealedPodNetwork(scope))
+        if (this.pods) return this.pods.ephemeral(project, scope, agent, this.sealedPodNetwork(scope))
+        return this.devcontainers!.sealedEphemeral(project, scope, this.sealedContainerNetwork(scope))
       }
     }
   }
@@ -405,6 +406,16 @@ export class Environments {
       mcp: scope.network.mcp,
       probe: { host: settings.host, port: settings.agentPort },
     }
+  }
+
+  /** Ce qu'il faut au réseau d'un dev container `sealed` sous Docker (#740) ; lève ce qui manque. */
+  private sealedContainerNetwork(scope: ConfinementScope) {
+    if (!scope.network || !this.sealedCa) {
+      const environment: ExecutionEnvironment = { toolchain: 'devcontainer', profile: 'sealed' }
+      throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
+    }
+    const { ca, trust } = this.sealedCa()
+    return { policy: sealedPolicy(scope.network), ca, trust, mcp: scope.network.mcp }
   }
 
   /** L'environnement par défaut d'un projet ; la machine, `open`, pour un projet disparu. */

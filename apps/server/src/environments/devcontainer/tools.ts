@@ -59,15 +59,19 @@ export interface ContainerDescription {
   env: Record<string, string>
   networkMode: string
   networks: string[]
+  /** L'adresse IPv4 du conteneur sur chacun de ses réseaux. */
+  addresses: Record<string, string>
   privileged: boolean
+  /** Les capacités ajoutées (`--cap-add`), telles que Docker les écrit. */
+  capAdd: string[]
   mounts: Array<{ Type?: string; Source?: string; Destination?: string }>
   labels: Record<string, string>
 }
 
 interface InspectedContainer {
   Config?: { Image?: string; Env?: string[] | null; Labels?: Record<string, string> | null }
-  HostConfig?: { NetworkMode?: string; Privileged?: boolean }
-  NetworkSettings?: { Networks?: Record<string, unknown> | null }
+  HostConfig?: { NetworkMode?: string; Privileged?: boolean; CapAdd?: string[] | null }
+  NetworkSettings?: { Networks?: Record<string, { IPAddress?: string } | null> | null }
   Mounts?: Array<{ Type?: string; Source?: string; Destination?: string }> | null
 }
 
@@ -82,7 +86,13 @@ function containerDescriptionOf(inspected: InspectedContainer): ContainerDescrip
     env,
     networkMode: inspected.HostConfig?.NetworkMode ?? '',
     networks: Object.keys(inspected.NetworkSettings?.Networks ?? {}),
+    addresses: Object.fromEntries(
+      Object.entries(inspected.NetworkSettings?.Networks ?? {})
+        .map(([name, network]) => [name, network?.IPAddress ?? ''])
+        .filter(([, address]) => address),
+    ),
     privileged: inspected.HostConfig?.Privileged ?? false,
+    capAdd: inspected.HostConfig?.CapAdd ?? [],
     mounts: inspected.Mounts ?? [],
     labels: inspected.Config?.Labels ?? {},
   }
@@ -271,8 +281,7 @@ export class DevcontainerTools {
    */
   async hostAddress(containerId: string): Promise<string | null> {
     const docker = this.docker()
-    const info = await run(docker, ['info', '--format', '{{.OperatingSystem}}'], { timeout: DOCKER_TIMEOUT_MS, windowsHide: true })
-    if (/docker desktop/i.test(info.stdout)) return 'host.docker.internal'
+    if (await this.dockerDesktop()) return 'host.docker.internal'
     const network = await run(
       docker,
       ['inspect', '--format', '{{.HostConfig.NetworkMode}}|{{range .NetworkSettings.Networks}}{{.Gateway}},{{.IPv6Gateway}} {{end}}', containerId],
@@ -381,6 +390,63 @@ export class DevcontainerTools {
     }
   }
 
+  /** Docker Desktop (macOS, Windows, WSL), dont les conteneurs tournent dans une VM à part. */
+  async dockerDesktop(): Promise<boolean> {
+    const info = await run(this.docker(), ['info', '--format', '{{.OperatingSystem}}'], { timeout: DOCKER_TIMEOUT_MS, windowsHide: true })
+    return /docker desktop/i.test(info.stdout)
+  }
+
+  /**
+   * Crée un réseau `--internal` (#740) : ni route vers l'extérieur, ni NAT ; seule la
+   * passerelle, l'adresse de l'hôte sur ce réseau, reste joignable. Rend cette passerelle.
+   */
+  async createInternalNetwork(name: string, labels: string[]): Promise<string> {
+    const docker = this.docker()
+    try {
+      await run(docker, ['network', 'create', '--internal', ...labels.flatMap((label) => ['--label', label]), name], {
+        timeout: DOCKER_TIMEOUT_MS,
+        windowsHide: true,
+      })
+      const { stdout } = await run(docker, ['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}', name], {
+        timeout: DOCKER_TIMEOUT_MS,
+        windowsHide: true,
+      })
+      const gateway = internalGatewayOf(stdout)
+      if (!gateway) throw new Error(`the network ${name} has no IPv4 gateway`)
+      return gateway
+    } catch (err) {
+      const detail = (err as { stderr?: string }).stderr?.trim() || (err as Error).message
+      throw new Error(`docker network create failed: ${detail}`)
+    }
+  }
+
+  /** Branche un conteneur sur un réseau, joignable par ces noms. */
+  async connectNetwork(network: string, containerId: string, aliases: string[] = []): Promise<void> {
+    await run(this.docker(), ['network', 'connect', ...aliases.flatMap((alias) => ['--alias', alias]), network, containerId], {
+      timeout: DOCKER_TIMEOUT_MS,
+      windowsHide: true,
+    })
+  }
+
+  /** Débranche un conteneur d'un réseau. */
+  async disconnectNetwork(network: string, containerId: string): Promise<void> {
+    await run(this.docker(), ['network', 'disconnect', '--force', network, containerId], { timeout: DOCKER_TIMEOUT_MS, windowsHide: true })
+  }
+
+  /** Les valeurs d'un label sur les réseaux qui le portent, avec leur id. */
+  async labelledNetworks(label: string, valueOf: string): Promise<Array<{ id: string; value: string }>> {
+    const { stdout } = await run(
+      this.docker(),
+      ['network', 'ls', '--filter', `label=${label}`, '--format', `{{.ID}}\t{{.Label "${valueOf}"}}`],
+      { timeout: DOCKER_TIMEOUT_MS, windowsHide: true },
+    ).catch(() => ({ stdout: '' }))
+    return stdout
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter(([id]) => id?.trim())
+      .map(([id = '', value = '']) => ({ id: id.trim(), value: value.trim() }))
+  }
+
   /** Les valeurs d'un label sur les conteneurs qui le portent, avec leur id. */
   async labelled(label: string, valueOf: string): Promise<Array<{ id: string; value: string }>> {
     const { stdout } = await run(
@@ -467,6 +533,11 @@ export function hostAddressOf(inspected: string): string | null {
   if (mode === 'host') return '127.0.0.1'
   const pairs = networks.split(/\s+/).filter(Boolean).map((pair) => pair.split(','))
   return pairs.map(([v4]) => v4).find(Boolean) ?? pairs.map(([, v6]) => v6).find(Boolean) ?? null
+}
+
+/** La passerelle IPv4 d'un réseau, d'après `docker network inspect` (`passerelle passerelle …`). */
+export function internalGatewayOf(inspected: string): string | null {
+  return inspected.split(/\s+/).find((gateway) => /^\d+\.\d+\.\d+\.\d+$/.test(gateway)) ?? null
 }
 
 /**

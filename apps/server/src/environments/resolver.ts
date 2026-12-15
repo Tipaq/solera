@@ -1,3 +1,4 @@
+import { SEALED_DOCKER_DESKTOP } from './devcontainer/refusal.js'
 import { confinementRefusal, ENGINES, satisfies, type Engine, type PlatformFacts, type Refusal, type ResolveRequest } from './engines.js'
 
 export type Resolution = { engine: Engine } | { refusal: Refusal }
@@ -41,6 +42,9 @@ function platformRefusal(request: ResolveRequest, platform: PlatformFacts): Refu
       code: 'sealed_platform',
       message: 'A sealed session runs on Linux and WSL for now: macOS has no relay yet from its sandbox to the proxy of the session.',
     }
+  }
+  if (request.toolchain === 'devcontainer' && request.profile === 'sealed' && platform.os === 'macos') {
+    return { code: 'sealed_docker_desktop', message: SEALED_DOCKER_DESKTOP }
   }
   if (request.toolchain === 'machine' && request.profile !== 'open') {
     return confinementRefusal({ code: 'confinement_platform' })

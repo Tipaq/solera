@@ -4,6 +4,8 @@ import { LOOPBACK_HOSTS } from '../devcontainer/environment.js'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import type { Endpoint, SealedPolicy } from '../confined/sealed/policy.js'
+import { untilCutOff } from '../confined/sealed/cutoff.js'
+import { atEndpoint, installTrust } from '../confined/sealed/inside.js'
 import { clientEnv, startSealedProxyInRange, type SealedCa, type SealedProxy, type TrustFiles } from '../confined/sealed/proxy.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
@@ -127,26 +129,6 @@ export interface SealedPodNetwork {
   probe: Endpoint
 }
 
-/** Combien de temps on attend que la NetworkPolicy des pods scellés s'applique. */
-const SEAL_TIMEOUT_MS = 30_000
-
-/**
- * Le pod joint-il `$0:$1` en direct ? 0 : oui ; 1 : non (refusé, ou rien ne répond) ;
- * 2 : aucun outil pour le dire. Avec ce que l'image a : curl, wget, bash, python3, node.
- */
-const DIRECT_PROBE = [
-  'h=$0; p=$1',
-  'if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --max-time 2 "http://$h:$p/"; c=$?; [ $c -eq 7 ] || [ $c -eq 28 ] && exit 1; exit 0; fi',
-  'if command -v wget >/dev/null 2>&1; then wget -q -T 2 -t 1 -O /dev/null "http://$h:$p/"; [ $? -eq 4 ] && exit 1; exit 0; fi',
-  'if command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then timeout 2 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null && exit 0; exit 1; fi',
-  'if command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)" "$h" "$p" 2>/dev/null && exit 0; exit 1; fi',
-  'if command -v node >/dev/null 2>&1; then node -e "const s=require(\'net\').connect(+process.argv[2],process.argv[1],()=>process.exit(0));s.on(\'error\',()=>process.exit(1));setTimeout(()=>process.exit(1),2000)" "$h" "$p" && exit 0; exit 1; fi',
-  'exit 2',
-].join('\n')
-
-/** Où un pod `sealed` lit la CA de sa session : son tmp, à lui seul. */
-const SEALED_TRUST_DIR = '/tmp/solera-sealed'
-
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */
 export interface EphemeralPodLauncher {
   start(spec: EphemeralPodSpec, onLog: StartupLog): Promise<PodEnvironment>
@@ -191,13 +173,7 @@ export class EphemeralPod implements EnvironmentProvider {
     // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
     // pod de Solera, au port des agents, et non par le nom de son Service.
     const sealed = spec.sealed
-    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => {
-      if (!sealed) return url
-      const parsed = new URL(url)
-      parsed.hostname = sealed.mcp.host
-      parsed.port = String(sealed.mcp.port)
-      return parsed.toString()
-    })
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => (sealed ? atEndpoint(url, sealed.mcp) : url))
     if (spec.sealed) this.seal = () => this.sealPod()
   }
 
@@ -237,10 +213,7 @@ export class EphemeralPod implements EnvironmentProvider {
     const inner = this.ready()
     const sealed = this.spec.sealed!
     const proxy = this.proxy!
-    await inner.exec({ command: '/bin/sh', args: ['-c', `mkdir -p ${SEALED_TRUST_DIR}`], timeoutMs: 30_000 })
-    const trust = { ca: `${SEALED_TRUST_DIR}/ca.crt`, bundle: `${SEALED_TRUST_DIR}/ca-bundle.crt` }
-    await inner.copyIn(sealed.trust.ca, trust.ca)
-    await inner.copyIn(sealed.trust.bundle, trust.bundle)
+    const trust = await installTrust(inner, sealed.trust)
     await this.launcher.seal(inner.podName, proxy.port)
     await this.untilSealed(inner, sealed.probe)
     inner.force(clientEnv(`http://${proxy.host}:${String(proxy.port)}`, trust))
@@ -249,23 +222,13 @@ export class EphemeralPod implements EnvironmentProvider {
 
   /**
    * Attend que la NetworkPolicy des pods scellés s'applique : le CNI la pose après le
-   * changement de label, en quelques secondes. Un pod qui joint encore le pod de Solera
-   * en direct au bout du délai, ou une image sans aucun outil pour le vérifier, refuse
-   * la session : jamais un `sealed` qui ne l'est pas.
+   * changement de label, en quelques secondes.
    */
-  private async untilSealed(inner: PodEnvironment, probe: Endpoint): Promise<void> {
-    const deadline = Date.now() + SEAL_TIMEOUT_MS
-    for (;;) {
-      const result = await inner.exec({ command: '/bin/sh', args: ['-c', DIRECT_PROBE, probe.host, String(probe.port)], timeoutMs: 10_000 })
-      if (result.code === 1) return
-      if (result.code === 2) {
-        throw new ContainerRefusal('sealed_unverifiable', 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.')
-      }
-      if (Date.now() > deadline) {
-        throw new ContainerRefusal('sealed_not_enforced', 'The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).')
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
+  private untilSealed(inner: PodEnvironment, probe: Endpoint): Promise<void> {
+    return untilCutOff(inner, probe, {
+      unverifiable: 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.',
+      notEnforced: 'The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).',
+    })
   }
 
   spawn(request: SpawnRequest): Process {
@@ -304,11 +267,8 @@ export class EphemeralPod implements EnvironmentProvider {
   urlOfHost(url: string): string {
     const sealed = this.spec.sealed
     if (!sealed) return this.ready().urlOfHost(url)
-    const parsed = new URL(url)
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname)) return url
-    parsed.hostname = sealed.mcp.host
-    parsed.port = String(sealed.mcp.port)
-    return parsed.toString().replace(/\/$/, '')
+    if (!LOOPBACK_HOSTS.includes(new URL(url).hostname)) return url
+    return atEndpoint(url, sealed.mcp).replace(/\/$/, '')
   }
 
   /** Le pod a-t-il fermé son réseau ? */

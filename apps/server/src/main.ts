@@ -400,6 +400,8 @@ async function main(): Promise<void> {
   // Sous Linux natif, un dev container joint ce serveur par la passerelle de son réseau
   // Docker : il y écoutera aussi, au même port, quand un conteneur en aura besoin.
   sessions.environments.devcontainers?.serve(app.server)
+  // Les hôtes de runner des dev containers `sealed`, à la passerelle de leur réseau interne (#740).
+  sessions.environments.devcontainers?.useRunnerListener((host) => listenForRunners(app, host, 0))
   // Les conteneurs de sessions confinées qu'un arrêt brutal aurait laissés (#145).
   void sessions.environments.devcontainers?.sweep()
 

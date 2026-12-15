@@ -257,6 +257,7 @@ function container(routes: CredentialRoutes | null) {
         },
       }) satisfies StartedEphemeral,
     remove: async () => undefined,
+    seal: async () => undefined,
   }
   const ephemeral = new EphemeralContainer(launcher, { projectId: 'p', plan: { placeholders: [] }, cwd: '/w', masked: MASKED } as unknown as EphemeralSpec, routes)
   // Rien n'est lancé : on lit ce que l'hôte du conteneur aurait reçu.

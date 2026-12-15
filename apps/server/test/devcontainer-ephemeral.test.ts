@@ -170,6 +170,7 @@ function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; rele
     remove: async (started) => {
       launcher.removed.push(started)
     },
+    seal: async () => undefined,
   }
   return launcher
 }
