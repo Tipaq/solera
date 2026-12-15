@@ -151,6 +151,15 @@ test('passerelle : un WebSocket reçoit 426, et le CLI repasse aussitôt en HTTP
   assert.equal(upstream.seen.length, 0)
 })
 
+test('passerelle : la racine n’est jamais relayée, comme le `GET /` sans identifiant de Grok (sondé sur 1.0.62)', async (t) => {
+  const upstream = await echoUpstream(t)
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'xai-' })
+  t.after(() => gateway.close())
+  assert.equal((await raw(gateway.url, '/', {})).status, 404)
+  assert.equal((await raw(gateway.url, '/?x=1', { authorization: `Bearer ${gateway.sentinel}` })).status, 404)
+  assert.equal(upstream.seen.length, 0)
+})
+
 test('passerelle : une API injoignable rend 502, sans rien d’autre', async (t) => {
   const gateway = await startCredentialGateway({ upstream: 'http://127.0.0.1:1', credential: REAL, sentinelPrefix: 'x-' })
   t.after(() => gateway.close())

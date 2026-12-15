@@ -174,6 +174,23 @@ test('masquage (#678) : une sentinelle réécrite dans le home masqué est rempl
   assert.match(homes.maskedSentinel(cle) ?? '', /^sk-proj-solera-sentinel-[\w-]{43}$/u)
 })
 
+test('masquage (#748) : ce que l’agent ajoute au home masqué est retiré, la sentinelle connue reste', async (t) => {
+  const { homes, accountEnv, account, confine } = await harness(t)
+  const cle = account('Clé', API_KEY)
+  confine(true)
+  accountEnv(cle)
+  const sentinel = homes.maskedSentinel(cle)!
+  // Des jetons ajoutés à côté de la sentinelle : retirés, sans changer la sentinelle que
+  // les sessions déjà lancées lisent.
+  writeFileSync(join(homes.masked(cle), 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: sentinel, tokens: { access_token: 'a' } }))
+  accountEnv(cle)
+  assert.deepEqual(JSON.parse(readFileSync(join(homes.masked(cle), 'auth.json'), 'utf8')), { auth_mode: 'apikey', OPENAI_API_KEY: sentinel })
+  // Un autre mode, la sentinelle gardée : réécrit en clé d'API.
+  writeFileSync(join(homes.masked(cle), 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: sentinel }))
+  accountEnv(cle)
+  assert.deepEqual(JSON.parse(readFileSync(join(homes.masked(cle), 'auth.json'), 'utf8')), { auth_mode: 'apikey', OPENAI_API_KEY: sentinel })
+})
+
 test('masquage (#678) : un compte ChatGPT, qui rafraîchit son jeton, ne reçoit ni home masqué ni clé', async (t) => {
   const { homes, accountEnv, account, confine } = await harness(t)
   const chatgpt = account('ChatGPT', { auth_mode: 'chatgpt', OPENAI_API_KEY: 'sk-proj-echangee', tokens: { access_token: 'a' } })

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { isSentinel, newSentinel } from '../environments/confined/egress/gateway.js'
 import { CODEX_SENTINEL_PREFIX } from '../environments/confined/egress/masking.js'
 import { bringNewest, dropLinks, keepConversations, mirrorPersonal, readJsonObject, writePrivateJson, type Mirrored } from '../platform/account-home.js'
@@ -42,6 +43,17 @@ const MIRRORED: Mirrored[] = [
 export function maskedSentinelOf(home: string): string | null {
   const key = readJsonObject(join(home, 'auth.json'))?.OPENAI_API_KEY
   return typeof key === 'string' && isSentinel(key, CODEX_SENTINEL_PREFIX) ? key : null
+}
+
+/** L'`auth.json` d'un home masqué : la sentinelle comme clé d'API, et rien d'autre. */
+function maskedAuth(sentinel: string): Record<string, unknown> {
+  return { auth_mode: 'apikey', OPENAI_API_KEY: sentinel }
+}
+
+/** Vrai quand l'`auth.json` de `home` ne porte que `sentinel`, sans rien que l'agent ait ajouté. */
+function isSoleSentinel(home: string, sentinel: string): boolean {
+  const auth = readJsonObject(join(home, 'auth.json'))
+  return !!auth && isDeepStrictEqual(auth, maskedAuth(sentinel))
 }
 
 /** Le fichier d'un thread sous `root`, ou null. */
@@ -119,18 +131,21 @@ export class CodexAccountHomes {
   /**
    * Crée le home masqué du compte s'il manque, y recopie ce qui vient de l'utilisateur, et
    * y pose un `auth.json` qui ne porte que la sentinelle. Elle reste la même d'un lancement
-   * à l'autre : les sessions du compte partagent ce fichier. L'agent peut l'écrire ; une
-   * valeur que Solera n'a pas tirée est remplacée. Rend son chemin et sa sentinelle.
+   * à l'autre : les sessions du compte partagent ce fichier. L'agent peut l'écrire : ce
+   * qu'il y ajoute est retiré, une valeur que Solera n'a pas tirée est remplacée. Rend son
+   * chemin et sa sentinelle.
    */
   ensureMasked(accountId: string): { home: string; sentinel: string } {
     const home = this.masked(accountId)
     mkdirSync(home, { recursive: true, mode: 0o700 })
     dropLinks(home)
     mirrorPersonal(userCodexHome(), home, MIRRORED)
+    // Une sentinelle connue reste, même quand l'agent a écrit à côté : une nouvelle
+    // couperait les sessions du compte déjà lancées sur l'ancienne.
     const known = this.maskedSentinel(accountId)
-    if (known) return { home, sentinel: known }
-    const sentinel = newSentinel(CODEX_SENTINEL_PREFIX)
-    writePrivateJson(join(home, 'auth.json'), { auth_mode: 'apikey', OPENAI_API_KEY: sentinel })
+    if (known && isSoleSentinel(home, known)) return { home, sentinel: known }
+    const sentinel = known ?? newSentinel(CODEX_SENTINEL_PREFIX)
+    writePrivateJson(join(home, 'auth.json'), maskedAuth(sentinel))
     return { home, sentinel }
   }
 
