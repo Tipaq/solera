@@ -3,7 +3,9 @@ import { z } from 'zod4'
 import { projectActions, type ProjectActionRow } from '@solera/db'
 import { DEFAULT_SCHEDULE_DURATION_MINUTES, MAX_ACTION_COMMAND_CHARS, MAX_ACTION_LABEL_CHARS } from '@solera/protocol'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
+import { defineTool, listedAs, projectScope, projectSession, toolText, type McpToolResult } from '../mcp/tools.js'
+import { asLegacy } from '../cards/mcp-tools.js'
+import { scheduleTaskTool } from '../scheduler/mcp-tools.js'
 import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
 /**
@@ -179,4 +181,61 @@ export const listActionsTool = defineTool({
   },
 })
 
-export const ACTION_TOOLS = [listActionsTool, registerActionTool, runActionTool]
+/**
+ * `manage_actions` (#771) : un seul outil de gestion pour ce que Solera lance, commande
+ * (un bouton, un service, une commande planifiée) ou session d'agent (une tâche planifiée).
+ * Chaque changement passe par le geste qui existait, avec ses validations et sa relecture
+ * par l'utilisateur ; la cadence se juge au même endroit (`parseAgentCadence`). Les
+ * anciens outils restent appelables, sans être annoncés.
+ */
+const MAX_ACTION_CHANGES = 10
+
+const changeSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('list') }).describe('Liste les actions et les tâches planifiées du projet, avec leur identifiant.'),
+  z
+    .object({ type: z.literal('command'), ...registerActionTool.schema.omit({ remove: true }).shape })
+    .describe('Crée ou modifie (avec `id`) une commande : un bouton, un service, ou une commande planifiée.'),
+  z
+    .object({ type: z.literal('agent'), ...scheduleTaskTool.schema.shape })
+    .describe("Crée une tâche planifiée : une session d'agent rejouée à une cadence."),
+  z.object({ type: z.literal('remove'), id: ACTION_ID }).describe('Supprime une commande (et arrête son service).'),
+])
+
+const resultText = (result: McpToolResult) => result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+
+export const manageActionsTool = defineTool({
+  name: 'manage_actions',
+  description:
+    "Gère ce que Solera lance pour le projet, en une liste de changements typés (`type`) : `list` donne les actions et leur identifiant ; `command` crée ou modifie (avec `id`) une commande, bouton, service ou commande planifiée ; `agent` crée une tâche planifiée, une session d'agent rejouée à une cadence ; `remove` supprime une commande. Une commande créée ou changée attend la validation de l'utilisateur avant son premier lancement. Liste d'abord, pour modifier plutôt que doubler. `run_action` lance une commande.",
+  family: 'soleraMcp',
+  offered: projectSession,
+  schema: z.object({
+    changes: z.array(changeSchema).describe(`Les changements, de 1 à ${MAX_ACTION_CHANGES}, appliqués dans l'ordre.`),
+  }),
+  handler: async ({ changes }, ctx) => {
+    if (changes.length === 0) return toolText('Le paramètre `changes` est requis : au moins un changement, avec son `type`.', true)
+    if (changes.length > MAX_ACTION_CHANGES) {
+      return toolText(`Trop de changements à la fois (${changes.length}, ${MAX_ACTION_CHANGES} au plus).`, true)
+    }
+    const lines: string[] = []
+    let failed = false
+    for (const [index, change] of changes.entries()) {
+      const { type, ...args } = change
+      let result: McpToolResult
+      if (type === 'list') result = await listActionsTool.handler({}, ctx)
+      else if (type === 'agent') result = await scheduleTaskTool.handler(args as never, ctx)
+      else if (type === 'remove') result = await registerActionTool.handler({ ...args, remove: true } as never, ctx)
+      else result = await registerActionTool.handler(args as never, ctx)
+      lines.push(`${index + 1}. ${type} : ${resultText(result)}`)
+      if (result.isError) {
+        failed = true
+        if (index < changes.length - 1) lines.push('Les changements suivants n’ont pas été appliqués.')
+        break
+      }
+    }
+    return toolText(lines.join('\n'), failed)
+  },
+})
+
+export const ACTION_TOOLS = [manageActionsTool, asLegacy(listActionsTool), asLegacy(registerActionTool), runActionTool]
+

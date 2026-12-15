@@ -1598,6 +1598,7 @@ export const en = {
   'soleraTool.edit_subtasks': "Edit steps",
   'soleraTool.promote_subtask': "Promote a step to a card",
   'soleraTool.link_card': "Link cards",
+  'soleraTool.manage_actions': "Manage actions",
   'soleraTool.list_actions': "List actions",
   'soleraTool.register_action': "Register an action",
   'soleraTool.remove_action': "Remove an action",

@@ -74,6 +74,8 @@ export function git(cwd: string, ...args: string[]): string {
 // le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
 // testé par `branch-broker.test.ts`.
 // `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
+// `manage_actions` (#771) remplace ces trois outils en mode session ; le mode global garde `schedule_task`.
+const ACTIONS_MERGED = new Set(['manage_actions', 'list_actions', 'register_action', 'schedule_task'])
 const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
 
 /**
@@ -94,7 +96,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session'])
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'manage_actions'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
@@ -302,7 +304,7 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
   // Le `.mjs` n'avait plus les outils de cartes, sauf `create_card` pour le mode global.
-  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name) && !(mode === 'session' && name === 'add_card_note')).sort()
+  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name) && !(mode === 'session' && (name === 'add_card_note' || ACTIONS_MERGED.has(name)))).sort()
   assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name) && !REWORDED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!

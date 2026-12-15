@@ -70,7 +70,7 @@ test('lectures : le même catalogue, mémoire, design system et fil libre compri
   const memoryDir = join(h.dir, 'memory')
 
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
-  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'count_active_sessions', 'find_file_edits', 'list_cards', 'read_card', 'list_actions', 'read_instructions']) {
+  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'count_active_sessions', 'find_file_edits', 'list_cards', 'read_card', 'manage_actions', 'read_instructions']) {
     assert.ok(plain.includes(name), name)
   }
   assert.ok(!plain.includes('read_memory') && !plain.includes('list_components'))
