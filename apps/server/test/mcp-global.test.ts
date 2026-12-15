@@ -146,7 +146,7 @@ test('le catalogue global : list_projects, un paramètre project, et rien de ce 
   ]) {
     assert.ok(!names.includes(absent), absent)
   }
-  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'read_memory', 'start_session']) {
+  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'write_memory', 'start_session']) {
     assert.ok(names.includes(present), present)
   }
 
@@ -230,8 +230,6 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   await call('write_memory', { project: 'alpha', file: 'port.md', content: 'Port 4242.' })
   assert.equal(await readFile(join(dir, 'memory', 'threads', 'owner', 'qui.md'), 'utf8'), '---\nname: qui\ndescription: Tim\n---\nTim.')
   assert.ok(existsSync(join(dir, 'memory', 'projects', 'alpha', 'port.md')))
-  assert.match((await call('read_memory', {})).text, /de ton compte/)
-  assert.match((await call('read_memory', { project: 'alpha' })).text, /du projet/)
 })
 
 test('dans un projet partagé, un membre lit et agit comme dans l’interface, mais SOLERA.md et la mémoire restent au propriétaire', async (t) => {
@@ -245,7 +243,6 @@ test('dans un projet partagé, un membre lit et agit comme dans l’interface, m
 
   // Les lectures restent ouvertes.
   assert.match((await guest.call('read_instructions', { project: 'alpha' })).text, /Tests en français/)
-  assert.match((await guest.call('read_memory', { project: 'alpha' })).text, /port\.md/)
   assert.match((await guest.call('read_card', { project: 'alpha', number: 1 })).text, /Première carte/)
 
   // SOLERA.md et la mémoire : `assertOwner`, comme leurs routes.

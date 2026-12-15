@@ -720,19 +720,6 @@
     "properties": {}
    }
   },
-  "read_memory": {
-   "name": "read_memory",
-   "description": "Lit la mémoire de ce projet, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus.",
-   "inputSchema": {
-    "type": "object",
-    "properties": {
-     "file": {
-      "type": "string",
-      "description": "Note à lire. Omettre pour l'index."
-     }
-    }
-   }
-  },
   "write_memory": {
    "name": "write_memory",
    "description": "Écrit une note dans la mémoire de ce projet, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md.",
@@ -877,19 +864,6 @@
     "required": [
      "content"
     ]
-   }
-  },
-  "read_memory#532a8161": {
-   "name": "read_memory",
-   "description": "Lit la mémoire de tes fils libres, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus.",
-   "inputSchema": {
-    "type": "object",
-    "properties": {
-     "file": {
-      "type": "string",
-      "description": "Note à lire. Omettre pour l'index."
-     }
-    }
    }
   },
   "write_memory#dcfd901c": {
@@ -1642,7 +1616,6 @@
      "read_instructions",
      "edit_instructions",
      "write_instructions",
-     "read_memory",
      "write_memory",
      "delete_memory",
      "request_review",
@@ -1660,7 +1633,6 @@
      "read_instructions#d6100b3b",
      "edit_instructions#cf5be0f0",
      "write_instructions#4e56fd89",
-     "read_memory#532a8161",
      "write_memory#dcfd901c",
      "delete_memory#b33800b0"
     ]
@@ -1856,49 +1828,13 @@
     "isError": false
    }
   ],
-  "mcp-read-tools.test.ts::list_actions, read_memory et read_instructions : mêmes réponses": [
+  "mcp-read-tools.test.ts::list_actions et read_instructions : mêmes réponses": [
    {
     "text": "Aucune action dans ce projet. register_action en crée une : un bouton que l'utilisateur lance d'un clic.",
     "isError": false
    },
    {
     "text": "- « a1 » (task, validée, id `a1`) — dans `apps/web`\n  Les tests.\n  `pnpm i ⏎ pnpm test`\n- « a2 » (service, en attente de validation par l'utilisateur, id `a2`)\n  ouvre http://127.0.0.1:{port}\n  placement `per-worktree` : une instance par worktree, chacune sur son port\n  `pnpm test`\n- « a3 » (service, en attente de validation par l'utilisateur, id `a3`)\n  planifiée : motif cron `0 8 * * *`, prochain tir <date> <heure>, arrêtée toutes les 60 minutes\n  placement `branch` : toujours sur `main`\n  `pnpm test`\n- « a4 » (task, en attente de validation par l'utilisateur, id `a4`)\n  planifiée : une seule fois, le <date> <heure>, en pause, sans bouton (à sa cadence seulement)\n  `pnpm test`\n- « a5 » (service, en attente de validation par l'utilisateur, id `a5`)\n  planifiée (cadence illisible)\n  placement `root` : toujours à la racine du projet\n  `pnpm test`",
-    "isError": false
-   },
-   {
-    "text": "Mémoire vide (<dir>/memory).",
-    "isError": false
-   },
-   {
-    "text": "Mémoire vide (<dir>/memory).",
-    "isError": false
-   },
-   {
-    "text": "Mémoire du projet, dans <dir>/memory :\n\nPas de MEMORY.md.\n\nNotes : port.md.",
-    "isError": false
-   },
-   {
-    "text": "Mémoire du projet, dans <dir>/memory :\n\nMEMORY.md :\n\n- [port](port.md)\n\nNotes : a.md, port.md.",
-    "isError": false
-   },
-   {
-    "text": "Mémoire de tes fils libres, dans <dir>/memory :\n\nMEMORY.md :\n\n- [port](port.md)\n\nNotes : a.md, port.md.",
-    "isError": false
-   },
-   {
-    "text": "---\nname: port\n---\n5174.",
-    "isError": false
-   },
-   {
-    "text": "Aucune note « absent.md ». read_memory sans `file` les liste.",
-    "isError": true
-   },
-   {
-    "text": "Aucune note « ../secret.md ». read_memory sans `file` les liste.",
-    "isError": true
-   },
-   {
-    "text": "Mémoire vide (<dir>/nulle-part).",
     "isError": false
    },
    {
@@ -2354,7 +2290,6 @@
      "read_instructions",
      "edit_instructions",
      "write_instructions",
-     "read_memory",
      "write_memory",
      "delete_memory",
      "request_review",
@@ -2368,7 +2303,6 @@
      "read_instructions#d6100b3b",
      "edit_instructions#cf5be0f0",
      "write_instructions#4e56fd89",
-     "read_memory#532a8161",
      "write_memory#dcfd901c",
      "delete_memory#b33800b0"
     ]
