@@ -99,7 +99,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'create_worktree', 'manage_actions'])
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'create_worktree', 'manage_actions', 'request_review'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
