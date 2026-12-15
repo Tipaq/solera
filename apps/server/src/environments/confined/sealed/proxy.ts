@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream'
 import { rootCertificates } from 'node:tls'
 import { generateCa, validateCaPair } from '@anthropic-ai/sandbox-runtime'
 import { startProxyOnly } from '@anthropic-ai/sandbox-runtime/dist/sandbox/proxy-only.js'
+import { GITHUB_CRED } from './github.js'
 import type { Endpoint, ProxyRequest, SealedPolicy } from './policy.js'
 
 /**
@@ -103,6 +104,8 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
   // `toProxy` : ce que le décideur dit au proxy ; `fromProxy` : ce que le proxy lui demande.
   const toProxy = new PassThrough()
   const fromProxy = new PassThrough()
+  // Les requêtes dont le corps est attendu, par identifiant.
+  const pending = new Map<number, ProxyRequest>()
   fromProxy.on(
     'data',
     readFrames((message) => {
@@ -110,8 +113,19 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
         toProxy.write(frame({ t: 'hello', proto: 1, allowedDomains: policy.allowedDomains, deniedDomains: [] }))
         return
       }
+      if (message.t === 'body') {
+        const request = pending.get(message.id as number)
+        if (!request) return
+        pending.delete(message.id as number)
+        const data = Buffer.from(String(message.data ?? ''), 'base64')
+        toProxy.write(frame({ t: 'verdict', id: message.id, ...policy.decideBody(request, data, message.cut === true) }))
+        return
+      }
       if (message.t !== 'req') return
-      const verdict = policy.decide(message as unknown as ProxyRequest)
+      const request = message as unknown as ProxyRequest
+      const verdict = policy.decide(request)
+      // Le corps arrive dans une trame à part ; le verdict suit.
+      if (verdict.action === 'need_body') pending.set(message.id as number, request)
       // Une raison sans caractère de contrôle : srt couperait le lien pour moins.
       toProxy.write(frame({ t: 'verdict', id: message.id, ...verdict }))
     }, () => toProxy.end()),
@@ -124,9 +138,14 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
     listen: { host: listen.host, port: listen.port ?? 0 },
     decider: { input: toProxy, output: fromProxy },
     caPem: `${ca.keyPem}\n${ca.certPem}`,
-    // Le MCP est en HTTP clair, et aucun verdict de Solera ne pose d'en-tête : rien ne
-    // s'injecte ici (la passerelle de jetons de D12 le fait, à sa place).
+    // Le MCP est en HTTP clair : rien ne s'y injecte (la passerelle de jetons de D12 le
+    // fait, à sa place). Seul le jeton GitHub (#774) se pose, sur du HTTPS terminé ici.
     plaintextHeaderSet: false,
+    // Le jeton GitHub (#774) : Basic pour git sur github.com, Bearer pour l'API.
+    credentialPlacements: [
+      { class: GITHUB_CRED, host: 'github.com', scheme: 'basic', user: 'x-access-token' },
+      { class: GITHUB_CRED, scheme: 'bearer' },
+    ],
     ...(deciderTimeoutMs ? { deciderTimeoutMs } : {}),
     onClosed: (why) => resolveClosed(why),
   })
@@ -210,5 +229,8 @@ export function clientEnv(proxyUrl: string, trust: TrustFiles): Record<string, s
     CURL_CA_BUNDLE: trust.bundle,
     REQUESTS_CA_BUNDLE: trust.bundle,
     GIT_SSL_CAINFO: trust.bundle,
+    // `gh` refuse de partir sans jeton : celui-ci n'est qu'un mot, le proxy pose le vrai (#774).
+    GH_TOKEN: 'solera-sealed-proxy',
+    GH_PROMPT_DISABLED: '1',
   }
 }

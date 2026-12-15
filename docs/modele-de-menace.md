@@ -13,7 +13,10 @@ session : il ne la lance jamais moins isolée qu'on ne l'a demandé
   base de Solera. Le serveur pousse à sa place (`push_branch`, `open_pr`).
 - **`sealed`** : `workspace`, plus un réseau qui ne passe que par le proxy de la session
   (#412) : l'API de son CLI, le MCP de Solera au seul chemin `/api/v1/mcp`, et les
-  domaines que le projet ajoute. Tout le reste est refusé, télémétrie comprise. Sur
+  domaines que le projet ajoute, et GitHub pour le seul dépôt du projet (#774) : `git` et
+  `gh` ordinaires, le proxy pose le jeton du compte et ne laisse pousser que
+  `refs/heads/<branche de la session>`, sans suppression (le force-push relève des
+  protections de la forge, #766). Tout le reste est refusé, télémétrie comprise. Sur
   Linux et WSL, bwrap sans interface réseau et un relais vers le proxy ; dans un
   cluster, un pod de session sous une NetworkPolicy qui ne sort que vers le proxy. C'est
   le seul profil où l'agent peut sauter les demandes de permission (#633).

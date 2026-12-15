@@ -102,6 +102,7 @@ import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { endpointOf } from '../environments/confined/sealed/policy.js'
+import { githubAccessFor } from './sealed-github.js'
 import { sealedCa, writeTrustFiles, type SealedCa, type TrustFiles } from '../environments/confined/sealed/proxy.js'
 import { currentOs } from '../environments/engines.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
@@ -281,6 +282,7 @@ export class SessionManager {
   private storybooks: StorybookSupervisor | null = null
   /** L'IP de `server.host` (#753) ; sans elle, `soleraUrlOnMachine` l'écrit tel quel. */
   private machineAddress: string | null = null
+  private githubToken: ((userId: string) => string | undefined) | undefined
   readonly statusBus = new ServerBus()
   /** Ce que chaque session fait en ce moment, poussé par le bus (`activity`). */
   readonly liveActivity = new LiveActivity((conversationId, activity) =>
@@ -1392,7 +1394,7 @@ export class SessionManager {
     if (!isConfined(environmentOf(conversation))) return undefined
     const project = conversation.projectId
       ? this.db
-          .select({ names: projects.agentSecrets, sealedDomains: projects.sealedDomains })
+          .select({ names: projects.agentSecrets, sealedDomains: projects.sealedDomains, workspacePath: projects.workspacePath })
           .from(projects)
           .where(eq(projects.id, conversation.projectId))
           .get()
@@ -1406,7 +1408,9 @@ export class SessionManager {
     })
     if (conversation.profile !== 'sealed') return scope
     const mcp = endpointOf(this.sealedMcpUrl())
-    return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
+    const github =
+      project && this.githubToken ? githubAccessFor(this.db, conversation, project.workspacePath, this.githubToken) : undefined
+    return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [], ...(github ? { github } : {}) } }
   }
 
   /**
@@ -1423,6 +1427,11 @@ export class SessionManager {
   }
 
   /** L'IP où le serveur s'écoute sur la machine (`machineAddressOf`), que `main` résout avant de lancer quoi que ce soit. */
+  /** Le jeton GitHub d'un compte, que le proxy d'une session `sealed` pose à sa place (#774). */
+  setGitHubToken(token: (userId: string) => string | undefined): void {
+    this.githubToken = token
+  }
+
   setMachineAddress(address: string): void {
     this.machineAddress = address
   }
