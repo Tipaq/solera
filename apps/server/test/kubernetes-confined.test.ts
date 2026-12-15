@@ -408,6 +408,15 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
   assert.equal(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_RUNNER_URL: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
+  // Ce qui manque se nomme, avec la valeur du chart qui le pose (#753).
+  assert.equal(podSettingsOf(sealed, { port: 7517 })?.sealedMissing, undefined)
+  assert.deepEqual(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '', SOLERA_ENVS_RUNNER_URL: '' }, { port: 7517 })?.sealedMissing, [
+    'SOLERA_ENVS_RUNNER_URL (service.runnerPort)',
+    'SOLERA_RUNNER_PORT (service.runnerPort)',
+  ])
+  assert.deepEqual(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealedMissing, [
+    'SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts)',
+  ])
 })
 
 test('sealed (#631) : la NetworkPolicy commune laisse les pods scellés à la leur, qui ne sort que vers les proxys', () => {

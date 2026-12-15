@@ -144,6 +144,11 @@ export interface PodSettings {
     /** Le pod de Solera, tel qu'une NetworkPolicy le désigne : son namespace et ses labels. */
     solera: { namespace: string; labels: Record<string, string> }
   } | null
+  /**
+   * Quand `sealed` est null, les réglages du chart qui lui manquent (#753), tels que le
+   * refus les nomme : la variable, et la valeur du chart qui la pose.
+   */
+  sealedMissing?: string[]
 }
 
 /**
@@ -164,19 +169,18 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
     defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
     idleMinutes: idleMinutesOf(env.SOLERA_ENVS_IDLE_MINUTES),
-    sealed: sealedSettingsOf(env),
+    ...sealedSettingsOf(env),
   }
 }
 
 /**
  * `SOLERA_POD_IP`, `SOLERA_ENVS_SEALED_PORTS` (`7600-7699`) et `SOLERA_ENVS_SOLERA_SELECTOR`
- * (`clé=valeur,…`, les labels du pod de Solera), que le chart pose ; null s'il en manque.
+ * (`clé=valeur,…`, les labels du pod de Solera), que le chart pose ; null s'il en manque,
+ * avec ceux qui manquent.
  */
-function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
-  // Sans le port des hôtes et l'adresse qui y mène, l'hôte d'un pod scellé perdrait le
-  // serveur au scellement (#416) : `sealed` est refusé.
-  if (!env.SOLERA_ENVS_RUNNER_URL) return null
+function sealedSettingsOf(env: NodeJS.ProcessEnv): Pick<PodSettings, 'sealed' | 'sealedMissing'> {
   const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
+  const ports = range ? { from: Number(range[1]), to: Number(range[2]) } : null
   const agentPort = Number(env.SOLERA_AGENT_PORT)
   const runnerPort = Number(env.SOLERA_RUNNER_PORT)
   const labels = Object.fromEntries(
@@ -186,10 +190,31 @@ function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
       .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
   )
   const namespace = env.SOLERA_NAMESPACE || KubeApi.ownNamespace()
-  if (!env.SOLERA_POD_IP || !range || !agentPort || !runnerPort || Object.keys(labels).length === 0 || !namespace) return null
-  const ports = { from: Number(range[1]), to: Number(range[2]) }
-  if (ports.from < 1 || ports.to > 65535 || ports.from > ports.to) return null
-  return { host: env.SOLERA_POD_IP, ports, agentPort, runnerPort, solera: { namespace, labels } }
+  const missing = [
+    // Sans le port des hôtes et l'adresse qui y mène, l'hôte d'un pod scellé perdrait le
+    // serveur au scellement (#416).
+    ...(env.SOLERA_ENVS_RUNNER_URL ? [] : ['SOLERA_ENVS_RUNNER_URL (service.runnerPort)']),
+    ...(runnerPort ? [] : ['SOLERA_RUNNER_PORT (service.runnerPort)']),
+    ...(agentPort ? [] : ['SOLERA_AGENT_PORT (service.agentPort)']),
+    ...(env.SOLERA_POD_IP ? [] : ['SOLERA_POD_IP (status.podIP)']),
+    ...(ports && ports.from >= 1 && ports.to <= 65535 && ports.from <= ports.to
+      ? []
+      : ['SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts)']),
+    ...(Object.keys(labels).length > 0 ? [] : ['SOLERA_ENVS_SOLERA_SELECTOR']),
+    ...(namespace ? [] : ['SOLERA_NAMESPACE']),
+  ]
+  if (missing.length > 0 || !ports || !namespace) return { sealed: null, sealedMissing: missing }
+  return { sealed: { host: env.SOLERA_POD_IP!, ports, agentPort, runnerPort, solera: { namespace, labels } } }
+}
+
+/** Le refus d'un pod `sealed` dans un cluster qui n'en a pas les réglages : ce qui manque, nommé. */
+export function sealedSettingsRefusal(settings: Pick<PodSettings, 'sealedMissing'>): ContainerRefusal {
+  const missing = settings.sealedMissing?.length ? settings.sealedMissing.join(', ') : 'environments.sealedProxyPorts, service.runnerPort'
+  return new ContainerRefusal(
+    'sealed_settings_missing',
+    `This cluster does not set what a sealed pod needs: ${missing}. The Helm chart of this version sets them.`,
+    { missing },
+  )
 }
 
 /** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
@@ -580,12 +605,7 @@ export class PodEnvironments implements ProjectContainers {
   private async sealEphemeral(podName: string, port: number): Promise<void> {
     const sealed = this.settings.sealed
     const solera = sealed?.solera
-    if (!sealed || !solera) {
-      throw new ContainerRefusal(
-        'sealed_unavailable',
-        'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts and the runner host port, service.runnerPort, in the chart).',
-      )
-    }
+    if (!sealed || !solera) throw sealedSettingsRefusal(this.settings)
     try {
       const pod = await this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${podName}`)
       const confined = pod?.metadata.labels?.[CONFINED_LABEL]
