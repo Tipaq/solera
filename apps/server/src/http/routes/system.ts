@@ -20,7 +20,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): voi
   const checker = new ReleaseChecker()
   const executor = new UpdateExecutor(checker, app.log, {
     healthUrl: () => localHealthUrl(ctx.config.server.host, ctx.config.server.port),
-    backup: { paths: ctx.config.paths, root: backupRoot(ctx.config), keep: ctx.config.backup.keep },
+    backup: () => ({ paths: ctx.config.paths, root: backupRoot(ctx.config), keep: ctx.config.backup.keep }),
   })
 
   // Public, comme la santé : l'interface l'attend avant la page de connexion, et le profil

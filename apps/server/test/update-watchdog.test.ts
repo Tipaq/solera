@@ -21,7 +21,7 @@ import {
 } from '../src/update/watchdog.js'
 
 function executorOptions(dir: string) {
-  return { healthUrl: () => 'http://x/api/health', backup: { paths: dataPaths(join(dir, 'data')), root: join(dir, 'backups'), keep: 3 } }
+  return { healthUrl: () => 'http://x/api/health', backup: () => ({ paths: dataPaths(join(dir, 'data')), root: join(dir, 'backups'), keep: 3 }) }
 }
 
 async function layout(): Promise<string> {
@@ -48,18 +48,22 @@ function plan(installDir: string, database: Partial<WatchdogPlan['database']> = 
  * Une horloge qui avance de chaque attente, des réponses de santé jouées dans l'ordre, une
  * base qui compte `applied` migrations, et chaque geste sur le service noté dans `events`.
  */
-function deps(answers: (string | null)[], options: { applied?: number; restore?: () => Promise<void> } = {}) {
+function deps(
+  answers: (string | null)[],
+  options: { applied?: number | (() => number); restore?: () => Promise<void>; stop?: () => Promise<void> } = {},
+) {
   let clock = 0
   const fake = {
     events: [] as string[],
     probe: async () => (answers.length > 1 ? answers.shift()! : (answers[0] ?? null)),
     stop: async () => {
+      await options.stop?.()
       fake.events.push('stop')
     },
     start: async () => {
       fake.events.push('start')
     },
-    applied: () => options.applied ?? 100,
+    applied: () => (typeof options.applied === 'function' ? options.applied() : (options.applied ?? 100)),
     restore: async (_paths: unknown, dir: string) => {
       fake.events.push(`restore ${dir}`)
       await options.restore?.()
@@ -307,4 +311,99 @@ test('les noms du service sont ceux que pose l\'installeur', async () => {
   assert.ok(install.includes(`LABEL="${LAUNCHD_LABEL}"`))
   assert.ok(install.includes(`systemctl --user restart ${SYSTEMD_UNIT}`))
   assert.ok(install.includes('RELEASE_DIR="$APP_DIR/releases/v$VERSION"'))
+})
+
+/** Un compte de migrations qui rend `counts` dans l'ordre, puis le dernier. */
+function counting(...counts: number[]) {
+  return () => (counts.length > 1 ? counts.shift()! : counts[0]!)
+}
+
+test('une migration faite entre le premier compte et l\'arrêt est vue, et la base restaurée', async () => {
+  const dir = await layout()
+  try {
+    // La nouvelle version finit de migrer pendant qu'on l'arrête.
+    let stopped = false
+    const fake = deps([...Array<null>(10).fill(null), '0.29.0'], {
+      applied: () => (stopped ? 102 : 100),
+      stop: async () => {
+        stopped = true
+      },
+    })
+    assert.equal(await watchUpdate(plan(dir, { applied: 100, backup: '/b/x' }), fake), 'rolled_back')
+    assert.deepEqual(fake.events, ['stop', 'restore /b/x', 'start'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('une migration faite avant l\'arrêt, sans sauvegarde : refus, et le service est relancé', async () => {
+  const dir = await layout()
+  try {
+    const fake = deps([null], { applied: counting(100, 102) })
+    assert.equal(await watchUpdate(plan(dir), fake), 'rollback_refused')
+    assert.deepEqual(fake.events, ['stop', 'start'])
+    assert.equal(await readlink(join(dir, 'current')), 'releases/v0.30.0')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('un arrêt qui échoue n\'empêche pas le retour arrière d\'une base non migrée', async () => {
+  const dir = await layout()
+  try {
+    const fake = deps([...Array<null>(10).fill(null), '0.29.0'], {
+      stop: async () => {
+        throw new Error('pas de bus')
+      },
+    })
+    assert.equal(await watchUpdate(plan(dir), fake), 'rolled_back')
+    assert.deepEqual(fake.events, ['start'])
+    assert.equal(await readlink(join(dir, 'current')), 'releases/v0.29.0')
+    assert.match(readRollback(dir)?.notes?.join(' ') ?? '', /pas pu être arrêté \(pas de bus\)/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('un arrêt qui échoue sur une base migrée : pas de restauration sous le service, refus', async () => {
+  const dir = await layout()
+  try {
+    const fake = deps([null], {
+      applied: 102,
+      stop: async () => {
+        throw new Error('pas de bus')
+      },
+    })
+    assert.equal(await watchUpdate(plan(dir, { applied: 100, backup: '/b/x' }), fake), 'rollback_refused')
+    assert.deepEqual(fake.events, [])
+    assert.equal(await readlink(join(dir, 'current')), 'releases/v0.30.0')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('un retour refusé se montre tel quel, même quand la version visée a fini par démarrer', async () => {
+  const dir = await layout()
+  const saved = { install: process.env.SOLERA_INSTALL_DIR, channel: process.env.SOLERA_UPDATE_CHANNEL }
+  try {
+    const { CURRENT_VERSION } = await import('../src/update/version.js')
+    await writeFile(
+      rollbackFile(dir),
+      JSON.stringify({ target: CURRENT_VERSION, previous: 'releases/v0.0.1', reason: 'Lente.', notes: ['Refusé.'], refused: true, at: '' }),
+    )
+    process.env.SOLERA_INSTALL_DIR = dir
+    delete process.env.SOLERA_UPDATE_CHANNEL
+    const { UpdateExecutor } = await import('../src/update/executor.js')
+    const logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
+    const status = new UpdateExecutor({} as never, logger as never, executorOptions(dir)).getStatus()
+    assert.equal(status.phase, 'failed')
+    assert.equal(status.error, 'Lente. Refusé.')
+    assert.ok(readRollback(dir))
+  } finally {
+    for (const [key, value] of [['SOLERA_INSTALL_DIR', saved.install], ['SOLERA_UPDATE_CHANNEL', saved.channel]] as const) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
 })

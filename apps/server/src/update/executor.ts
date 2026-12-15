@@ -11,7 +11,7 @@ import type { FastifyBaseLogger } from 'fastify'
 import { takeBackup, type BackupPaths } from '../backup/backup.js'
 import { errorMessage } from '../text.js'
 import { detectChannel, installDir } from './channel.js'
-import { RELEASE_NAME, releaseName, releasePath, SYSTEMD_UNIT, versionOfRelease, WATCHDOG_TIMEOUT_MS } from './layout.js'
+import { RELEASE_NAME, RELEASES_DIR, releaseName, releasePath, SYSTEMD_UNIT, versionOfRelease, WATCHDOG_INTERVAL_MS, WATCHDOG_TIMEOUT_MS } from './layout.js'
 import { appliedMigrations, bundledMigrations } from './migrations-guard.js'
 import { CURRENT_VERSION, compareVersions } from './version.js'
 import { verifyArchive } from './checksum.js'
@@ -54,17 +54,19 @@ export class UpdateExecutor {
       /** Ce que le chien de garde sonde après le redémarrage (`localHealthUrl`). */
       healthUrl: () => string
       /** Où et combien garder la sauvegarde d'avant une migration : celles de `backup/backup.ts`. */
-      backup: { paths: BackupPaths; root: string; keep: number }
+      backup: () => { paths: BackupPaths; root: string; keep: number }
       watchdog?: { timeoutMs: number; intervalMs: number }
     },
   ) {
     // Revenu d'un retour arrière : À propos le montre jusqu'à la prochaine tentative. Une
     // version qui a fini par arriver autrement (install.sh relancé) l'efface.
     const rollback = detectChannel() === 'installer' ? readRollback(installDir()) : null
-    if (rollback && compareVersions(CURRENT_VERSION, rollback.target) >= 0) {
+    // Un retour refusé laisse justement `target` en place : il se montre quand même.
+    if (rollback && !rollback.refused && compareVersions(CURRENT_VERSION, rollback.target) >= 0) {
       clearRollback(installDir())
     } else if (rollback) {
-      const message = [`${rollback.reason} Retour automatique à ${releaseName(versionOfRelease(rollback.previous))}.`, ...(rollback.notes ?? [])].join(' ')
+      const back = rollback.refused ? [] : [`Retour automatique à ${releaseName(versionOfRelease(rollback.previous))}.`]
+      const message = [rollback.reason, ...back, ...(rollback.notes ?? [])].join(' ')
       this.status = { phase: 'failed', targetVersion: rollback.target, startedAt: rollback.at, log: [message], error: message }
     }
   }
@@ -116,7 +118,7 @@ export class UpdateExecutor {
   private async run(target: string, asset: ReleaseAsset): Promise<void> {
     const root = installDir()
     const tmpDir = join(root, 'tmp')
-    const stagingDir = join(root, 'releases', `.staging-${releaseName(target)}`)
+    const stagingDir = join(root, RELEASES_DIR, `.staging-${releaseName(target)}`)
     const releaseDir = join(root, releasePath(target))
 
     try {
@@ -140,13 +142,14 @@ export class UpdateExecutor {
       // de transit, renommé en dossier de release seulement une fois complet.
       await execFileAsync('tar', ['-xzf', archive, '--strip-components=1', '-C', stagingDir])
       await this.ensureNativeModules(stagingDir)
+      // Depuis le transit : une sauvegarde ratée ne laisse pas de release à moitié installée.
+      const database = await backupBeforeMigrations(stagingDir, target, this.options.backup(), (line) => this.append(line))
       await rm(releaseDir, { recursive: true, force: true })
       await rename(stagingDir, releaseDir)
       await rm(archive, { force: true })
       this.append('Extraction terminée.')
 
       this.status = { ...this.status, phase: 'switching' }
-      const database = await backupBeforeMigrations(releaseDir, target, this.options.backup, (line) => this.append(line))
       // Le retour arrière du chien de garde : la cible d'avant la bascule.
       const previous = await readCurrent(root)
       await switchCurrent(root, releasePath(target))
@@ -161,7 +164,7 @@ export class UpdateExecutor {
           previous,
           target,
           healthUrl: this.options.healthUrl(),
-          ...(this.options.watchdog ?? { timeoutMs: WATCHDOG_TIMEOUT_MS, intervalMs: 2000 }),
+          ...(this.options.watchdog ?? { timeoutMs: WATCHDOG_TIMEOUT_MS, intervalMs: WATCHDOG_INTERVAL_MS }),
           database,
         })
       } else {
@@ -315,12 +318,12 @@ export class UpdateError extends Error {
  * d'installation) : c'est le retour arrière du chien de garde.
  */
 export async function pruneOldReleases(root: string, target: string, previous: string | null): Promise<string[]> {
-  const entries = await readdir(join(root, 'releases'))
+  const entries = await readdir(join(root, RELEASES_DIR))
   const versions = entries.filter((name) => RELEASE_NAME.test(name)).sort((a, b) => compareVersions(b, a))
   const removed: string[] = []
   for (const name of versions.slice(3)) {
-    if (name === releaseName(target) || previous === join('releases', name)) continue
-    await rm(join(root, 'releases', name), { recursive: true, force: true })
+    if (name === releaseName(target) || previous === join(RELEASES_DIR, name)) continue
+    await rm(join(root, RELEASES_DIR, name), { recursive: true, force: true })
     removed.push(name)
   }
   return removed

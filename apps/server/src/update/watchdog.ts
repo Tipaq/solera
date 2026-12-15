@@ -50,6 +50,8 @@ export interface RollbackRecord {
   reason: string
   /** Ce que le retour arrière a fait de la base, et ce qu'il en est sorti. */
   notes?: string[]
+  /** Le retour arrière n'a pas eu lieu : `target` est restée en place. */
+  refused?: boolean
   at: string
 }
 
@@ -86,51 +88,78 @@ export async function watchUpdate(plan: WatchdogPlan, deps: WatchdogDeps): Promi
     last === null
       ? `La version ${plan.target} n'a pas répondu sur /api/health en ${seconds} s.`
       : `/api/health rend encore la version ${last} après ${seconds} s, et non ${plan.target}.`
-  const record: RollbackRecord = { target: plan.target, previous: plan.previous, reason, notes: [], at: new Date(deps.now()).toISOString() }
+  const notes: string[] = []
+  const record: RollbackRecord = { target: plan.target, previous: plan.previous, reason, notes, at: new Date(deps.now()).toISOString() }
   const save = () => writeFile(rollbackFile(plan.installDir), JSON.stringify(record))
-
-  // L'ancienne version ne sait pas lire une base migrée plus loin qu'elle : sans la
-  // sauvegarde d'avant la bascule, mieux vaut laisser la nouvelle en place.
-  const { paths, applied, backup } = plan.database
-  const migrated = deps.applied(paths.database) > applied
-  if (migrated && !backup) {
-    record.notes!.push(
-      `La version ${plan.target} a migré la base et aucune sauvegarde n'a été prise avant : retour arrière refusé, elle reste en place.`,
-    )
+  const refuse = async (why: string): Promise<'rollback_refused'> => {
+    record.refused = true
+    notes.push(`${why} : retour arrière refusé, la version ${plan.target} reste en place.`)
     await save()
     return 'rollback_refused'
   }
 
+  // L'ancienne version ne sait pas lire une base migrée plus loin qu'elle : sans la
+  // sauvegarde d'avant la bascule, mieux vaut laisser la nouvelle en place, sans l'arrêter.
+  const { paths, applied, backup } = plan.database
+  const migratedSince = () => deps.applied(paths.database) > applied
+  if (!backup && migratedSince()) {
+    return refuse(`La version ${plan.target} a migré la base et aucune sauvegarde n'a été prise avant`)
+  }
+
   // Le récit d'abord : un retour arrière sans lui reviendrait sans rien dire.
   await save()
-  await deps.stop()
-  if (migrated) {
-    try {
-      await deps.restore(paths, backup!)
-    } catch (err) {
-      record.notes!.push(
-        `La version ${plan.target} a migré la base, et la sauvegarde d'avant la mise à jour n'a pas pu être restaurée (${errorMessage(err)}) : ` +
-          `retour arrière refusé, elle reste en place.`,
+  let stopped = true
+  try {
+    await deps.stop()
+  } catch (err) {
+    stopped = false
+    notes.push(`Le service n'a pas pu être arrêté (${errorMessage(err)}).`)
+  }
+  // Recompté service arrêté : la nouvelle version a pu migrer depuis le premier compte.
+  if (migratedSince()) {
+    if (!backup || !stopped) {
+      const refused = await refuse(
+        backup
+          ? `La version ${plan.target} a migré la base, qu'on ne peut pas restaurer sous un service qui tourne`
+          : `La version ${plan.target} a migré la base et aucune sauvegarde n'a été prise avant`,
       )
+      if (stopped) await startQuietly(deps, notes)
       await save()
-      await deps.start()
-      return 'rollback_refused'
+      return refused
     }
-    record.notes!.push(
-      `La base est revenue à la sauvegarde d'avant la mise à jour (${backup}) ; celle que la version ${plan.target} avait migrée est gardée à côté.`,
-    )
+    try {
+      await deps.restore(paths, backup)
+    } catch (err) {
+      const refused = await refuse(
+        `La version ${plan.target} a migré la base, et la sauvegarde d'avant la mise à jour n'a pas pu être restaurée (${errorMessage(err)})`,
+      )
+      await startQuietly(deps, notes)
+      await save()
+      return refused
+    }
+    notes.push(`La base est revenue à la sauvegarde d'avant la mise à jour (${backup}) ; celle que la version ${plan.target} avait migrée est gardée à côté.`)
     await save()
   }
   await switchCurrent(plan.installDir, plan.previous)
-  await deps.start()
+  // Même sans `start`, `Restart=` ou `KeepAlive` relance le process mort sur le lien remis.
+  await startQuietly(deps, notes)
+  await save()
 
   const previous = versionOfRelease(plan.previous)
   if ((await waitForVersion(plan, previous, deps)) !== previous) {
-    record.notes!.push(`La version ${previous} ne répond pas non plus après ${seconds} s : relancez le service à la main.`)
+    notes.push(`La version ${previous} ne répond pas non plus après ${seconds} s : relancez le service à la main.`)
     await save()
     return 'rollback_down'
   }
   return 'rolled_back'
+}
+
+async function startQuietly(deps: WatchdogDeps, notes: string[]): Promise<void> {
+  try {
+    await deps.start()
+  } catch (err) {
+    notes.push(`Le service n'a pas pu être relancé (${errorMessage(err)}).`)
+  }
 }
 
 /** Sonde la santé jusqu'à `version` ou au délai, et rend la dernière version vue. */
@@ -207,7 +236,7 @@ export async function stopService(): Promise<void> {
  * refusé. Sous launchd, `bootout` peut rendre la main avant la fin du process, et un
  * `bootstrap` trop tôt échoue : on réessaie un moment, comme `install.sh`.
  */
-export async function startService(): Promise<void> {
+export async function startService(sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))): Promise<void> {
   if (process.platform === 'darwin') {
     const plist = join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)
     const domain = `gui/${process.getuid?.() ?? 0}`
@@ -217,7 +246,7 @@ export async function startService(): Promise<void> {
         return
       } catch (err) {
         if (attempt >= 20) throw err
-        await new Promise((resolve) => setTimeout(resolve, 1000))
+        await sleep(1000)
       }
     }
   }

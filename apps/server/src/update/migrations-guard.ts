@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openForeignDatabase } from '@solera/db'
+import { openForeignDatabase, type SqliteHandle } from '@solera/db'
 
 /**
  * Ce que la mise à jour intégrée sait des migrations, de part et d'autre de la bascule.
@@ -18,11 +18,18 @@ export function appliedMigrations(databaseFile: string): number {
   if (!existsSync(databaseFile)) return 0
   const sqlite = openForeignDatabase(databaseFile)
   try {
+    return migrationCount(sqlite)
+  } finally {
+    sqlite.close()
+  }
+}
+
+/** Les migrations appliquées à une base ouverte ; 0 pour une base sans journal. */
+export function migrationCount(sqlite: SqliteHandle): number {
+  try {
     return (sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number }).n
   } catch {
     return 0
-  } finally {
-    sqlite.close()
   }
 }
 
