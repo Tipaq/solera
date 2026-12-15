@@ -40,8 +40,20 @@ FROM node:22-bookworm-slim AS runtime
 # déjà un volume, donc ils survivent au remplacement du conteneur, et l'utilisateur
 # n'installe que ceux dont il se sert. npm, fourni par l'image de base, est ce qui
 # les pose.
+#
+# gh aussi : c'est le serveur qui pousse les branches et ouvre les PR des sessions
+# (`push_branch`, `open_pr`), avec ses propres identifiants (GH_TOKEN). Sans lui,
+# aucune session ne livre (#762). curl et gpg ne servent qu'à poser le dépôt apt.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates openssh-client tini \
+ && apt-get install -y --no-install-recommends git ca-certificates openssh-client tini curl gpg \
+ && install -d -m 0755 /etc/apt/keyrings \
+ && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /etc/apt/keyrings/githubcli.gpg \
+ && echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends gh \
+ && apt-get purge -y --auto-remove curl gpg \
  && rm -rf /var/lib/apt/lists/*
 
 # L'utilisateur `node` (uid 1000) de l'image de base fait l'affaire : les agents
@@ -66,7 +78,8 @@ CMD ["node", "--max-old-space-size=512", "/app/server/main.js"]
 # ---- workstation : le mode hôte comme poste de dev ----
 # `--target workstation`, publiée sous le tag `<version>-workstation`. Dans un
 # cluster, les agents du mode hôte tournent dans ce conteneur, sans root : ils y
-# trouvent de quoi compiler (node-gyp, extensions natives), pnpm, gh, et mise pour
+# trouvent de quoi compiler (node-gyp, extensions natives), pnpm, gh (de l'étape
+# runtime), et mise pour
 # installer eux-mêmes la pile d'un projet dans leur HOME. Une pile par projet reste
 # l'affaire des dev containers (ADR 0002) : rien de propre à un langage ici.
 FROM runtime AS workstation
@@ -74,16 +87,11 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential python3 curl gnupg unzip xz-utils procps less jq \
- && install -d -m 0755 /etc/apt/keyrings \
- && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      -o /etc/apt/keyrings/githubcli.gpg \
  && curl -fsSL https://mise.jdx.dev/gpg-key.pub | gpg --dearmor -o /etc/apt/keyrings/mise.gpg \
- && echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
-      > /etc/apt/sources.list.d/github-cli.list \
  && echo "deb [signed-by=/etc/apt/keyrings/mise.gpg] https://mise.jdx.dev/deb stable main" \
       > /etc/apt/sources.list.d/mise.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends gh mise \
+ && apt-get install -y --no-install-recommends mise \
  && rm -rf /var/lib/apt/lists/* \
 # pnpm et yarn par corepack, à la version que fixe le `packageManager` du dépôt.
  && corepack enable \
