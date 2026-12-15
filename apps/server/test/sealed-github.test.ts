@@ -111,6 +111,14 @@ test('GraphQL : une lecture du dépôt passe, celle d’un autre ou une recherch
   assert.equal(body(api, gql(read, { owner: 'x', name: 'y' })).action, 'deny')
   assert.equal(body(api, gql('query { search(query: "x", type: REPOSITORY) { repositoryCount } }', { owner: 'tipaq', name: 'solera' })).action, 'deny')
   assert.equal(body(api, gql('query { viewer { login } }', {})).action, 'deny')
+  // Les variables disent le bon dépôt, la requête en nomme un autre ou une autre racine.
+  const ok = { owner: 'tipaq', name: 'solera' }
+  assert.equal(body(api, gql('query P($owner: String!, $name: String!) { repository(owner: "x", name: "prive") { id } }', ok)).action, 'deny')
+  assert.equal(body(api, gql('query P($owner: String!, $name: String!) { repositoryOwner(login: "x") { id } }', ok)).action, 'deny')
+  assert.equal(body(api, gql('query P($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } other: repository(owner: $name, name: $owner) { id } }', ok)).action, 'deny')
+  assert.equal(body(api, gql(`${read} query Q { viewer { id } }`, ok)).action, 'deny')
+  const fragment = `${read.replace('{ id }', '{ ...F }')} fragment F on Repository { id }`
+  assert.equal(body(api, gql(fragment, ok)).action, 'allow')
 })
 
 test('API REST : lectures du dépôt seulement', () => {

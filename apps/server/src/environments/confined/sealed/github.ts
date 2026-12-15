@@ -159,8 +159,64 @@ const CREATE_PR = new RegExp(
   'u',
 )
 const CREATE_PR_FIELDS = new Set(['repositoryId', 'baseRefName', 'headRefName', 'title', 'body', 'draft', 'maintainerCanModify'])
-/** Les entrées qui sortiraient des limites du dépôt dans une lecture. */
-const WIDE_READS = /\b(search|node|nodes|organization|user|users|topic|gist|gists|enterprise|license|licenses)\s*\(|\bviewer\b/u
+/**
+ * Les définitions de premier niveau d'un document GraphQL (`query …{…}`, `fragment …{…}`),
+ * chacune en tête et corps ; null si les accolades ou parenthèses ne s'équilibrent pas.
+ */
+function definitionsOf(text: string): Array<{ head: string; body: string }> | null {
+  const out: Array<{ head: string; body: string }> = []
+  let depth = 0
+  let paren = 0
+  let head = ''
+  let start = -1
+  let lastEnd = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '(') paren++
+    else if (c === ')') paren--
+    else if (c === '{' && paren === 0) {
+      if (depth === 0) {
+        head = text.slice(lastEnd, i).trim()
+        start = i + 1
+      }
+      depth++
+    } else if (c === '}' && paren === 0) {
+      depth--
+      if (depth < 0) return null
+      if (depth === 0) {
+        out.push({ head, body: text.slice(start, i).trim() })
+        lastEnd = i + 1
+      }
+    }
+    if (paren < 0) return null
+  }
+  return depth === 0 && paren === 0 && out.length > 0 ? out : null
+}
+
+/** La seule racine permise d'une lecture : le dépôt de la session, nommé par les variables. */
+const REPOSITORY_ROOT = /^repository\s*\(\s*owner\s*:\s*\$owner\s*,\s*name\s*:\s*\$name\s*\)\s*\{/u
+
+/** Une lecture n'est permise que si sa seule racine est `repository($owner, $name)`, sans littéral. */
+function isRepositoryRead(text: string): boolean {
+  if (text.includes('"')) return false
+  const definitions = definitionsOf(text)
+  if (!definitions) return false
+  const operations = definitions.filter((definition) => !/^fragment\s/u.test(definition.head))
+  const [operation] = operations
+  if (operations.length !== 1 || !operation || !/^query\b/u.test(operation.head)) return false
+  const root = REPOSITORY_ROOT.exec(operation.body)
+  if (!root) return false
+  // Une seule racine : ce qui suit l'accolade fermante de `repository { … }` doit être vide.
+  let depth = 1
+  for (let i = root[0].length; i < operation.body.length; i++) {
+    if (operation.body[i] === '{') depth++
+    else if (operation.body[i] === '}') {
+      depth--
+      if (depth === 0) return operation.body.slice(i + 1).trim() === ''
+    }
+  }
+  return false
+}
 
 function decideGraphql(body: Buffer, cut: boolean, access: GitHubAccess): Exclude<Verdict, { action: 'need_body' }> {
   if (cut) return deny('this GraphQL request is too large')
@@ -191,7 +247,7 @@ function decideGraphql(body: Buffer, cut: boolean, access: GitHubAccess): Exclud
     return allowed(access)
   }
 
-  if (WIDE_READS.test(text)) return deny('this GraphQL read leaves the repository of the session')
+  if (!isRepositoryRead(text)) return deny('a sealed session reads its repository only, through repository($owner, $name)')
   // `gh` nomme le dépôt dans ses variables : une lecture qui vise un autre est refusée.
   const owner = vars.owner
   const name = vars.name ?? vars.repo

@@ -1426,12 +1426,12 @@ export class SessionManager {
     return this.machineAddress ? soleraUrlAt(this.machineAddress, server) : soleraUrlOnMachine(server)
   }
 
-  /** L'IP où le serveur s'écoute sur la machine (`machineAddressOf`), que `main` résout avant de lancer quoi que ce soit. */
   /** Le jeton GitHub d'un compte, que le proxy d'une session `sealed` pose à sa place (#774). */
   setGitHubToken(token: (userId: string) => string | undefined): void {
     this.githubToken = token
   }
 
+  /** L'IP où le serveur s'écoute sur la machine (`machineAddressOf`), que `main` résout avant de lancer quoi que ce soit. */
   setMachineAddress(address: string): void {
     this.machineAddress = address
   }
