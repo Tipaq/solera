@@ -4,8 +4,6 @@ import {
   DEFAULT_CHECK_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULE_DURATION_MINUTES,
   DEFAULT_REPLY_TIMEOUT_MINUTES,
-  MAX_CHECK_SCRIPT_CHARS,
-  MAX_SCHEDULE_PROMPT_CHARS,
 } from '@solera/protocol'
 import { performRequest } from '../mcp/requests.js'
 import { globalVariant } from '../mcp/global.js'
@@ -29,7 +27,7 @@ export const scheduleTaskTool = defineTool({
     prompt: z
       .string()
       .describe(
-        `La consigne rejouée à chaque tir, en markdown, ${MAX_SCHEDULE_PROMPT_CHARS} caractères au plus. Elle doit se comprendre seule, la session ne connaissant rien de la tienne : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; \`{{date}}\`, \`{{previous_run_date}}\`, \`{{previous_run_url}}\` et \`{{previous_run_summary}}\` les placent où tu veux.`,
+        `La consigne rejouée à chaque tir, en markdown. Elle doit se comprendre seule, la session ne connaissant rien de la tienne : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; \`{{date}}\`, \`{{previous_run_date}}\`, \`{{previous_run_url}}\` et \`{{previous_run_summary}}\` les placent où tu veux.`,
       ),
     every_minutes: z
       .number()
@@ -76,7 +74,7 @@ export const scheduleTaskTool = defineTool({
     check_script: z
       .string()
       .describe(
-        `Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang ; ${MAX_CHECK_SCRIPT_CHARS} caractères au plus. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, ${CHECK_SKIP_EXIT_CODE} l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (\`{{check_output}}\` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui.`,
+        `Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, ${CHECK_SKIP_EXIT_CODE} l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (\`{{check_output}}\` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui.`,
       )
       .optional(),
     check_timeout_seconds: z
@@ -89,15 +87,6 @@ export const scheduleTaskTool = defineTool({
     if (!args.name.trim()) return toolText('Le paramètre `name` est requis.', true)
     const prompt = args.prompt.trim()
     if (!prompt) return toolText('Le paramètre `prompt` est requis.', true)
-    if (prompt.length > MAX_SCHEDULE_PROMPT_CHARS) {
-      return toolText(
-        `Consigne trop longue (${prompt.length} caractères, ${MAX_SCHEDULE_PROMPT_CHARS} au plus). Mets le détail dans un fichier et cite-le.`,
-        true,
-      )
-    }
-    if (args.check_script !== undefined && args.check_script.length > MAX_CHECK_SCRIPT_CHARS) {
-      return toolText(`Script de vérification trop long (${MAX_CHECK_SCRIPT_CHARS} caractères au plus).`, true)
-    }
     return performRequest(ctx, 'schedule_task', args)
   },
 })

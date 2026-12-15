@@ -137,14 +137,15 @@ test('create_worktree refuse un nom ou une base qui serait lu comme autre chose'
   assert.match(option.content[0]!.text, /Base invalide/)
 })
 
-test('le prompt dynamique cite les deux outils quand d’autres sessions travaillent dans le projet', async (t) => {
+test('le prompt dynamique ne redit pas les outils, seulement comment citer une session', async (t) => {
   const { db } = await harness(t)
   db.insert(conversations).values({
     id: 'other', projectId: 'project', userId: 'owner', title: 'Voisine', agent: 'codex', config: '{}', status: 'running',
     createdAt: 1, updatedAt: Date.now(),
   }).run()
   const overview = projectOverview(db, { projectId: 'project', conversationId: 'agent', soleraMcp: true }) ?? ''
-  assert.match(overview, /`create_worktree` pour travailler dans un arbre à l'écart des autres plutôt que par `git worktree add`/)
+  assert.doesNotMatch(overview, /`create_worktree`/)
+  assert.match(overview, /session:<id>/)
 })
 
 test("create_worktree et list_sessions rendent l'arbre tel que la session le voit (#153)", async (t) => {
