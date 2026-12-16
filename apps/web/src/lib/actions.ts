@@ -4,11 +4,15 @@ import {
   MAX_ACTION_LABEL_CHARS,
   MAX_TRY_TITLE_CHARS,
   resolveActionUrl,
+  type ActionDto,
   type ActionRunDetailDto,
   type ActionSuggestion,
   type CreateProjectActionBody,
   type ProjectActionDto,
   type ProjectActionRunResult,
+  type ScheduleCheckResultDto,
+  type ScheduledRunDto,
+  type ScheduledTaskDto,
   type ServiceActionControl,
   type TerminalDto,
   type UpdateProjectActionBody,
@@ -18,22 +22,38 @@ import { relativeDate } from './dates'
 import { useTranslate, type MessageKey, type MessageParams } from './i18n'
 import { showTerminal } from './panel'
 import { queryKeys } from './query-keys'
+import type { ScheduleInput, ScheduleTarget } from './schedules'
 
 
 /**
- * Toutes les actions visibles, tous projets confondus : le panneau filtre son projet,
- * la palette les propose toutes.
+ * Toutes les actions visibles, tous projets confondus : commandes et tâches d'agent, que
+ * `type` distingue. Le panneau filtre son projet, la palette les propose toutes.
  *
  * Relue périodiquement : un agent en propose une sans passer par une route que le
- * socket signalerait, et l'état d'un service change sans qu'on y touche.
+ * socket signalerait, l'état d'un service change sans qu'on y touche, et un tir planifié
+ * part et finit sans qu'aucune requête de l'interface l'ait provoqué. Le premier statut
+ * d'un fil neuf déclenche aussi une relecture, voir `useStatusFeed`.
  */
 export function useActions() {
   return useQuery({
     queryKey: queryKeys.actions.all,
-    queryFn: () => api.get<ProjectActionDto[]>('/api/actions'),
+    queryFn: () => api.get<ActionDto[]>('/api/actions'),
     staleTime: 5_000,
     refetchInterval: 10_000,
   })
+}
+
+/** Un tir lancé ou une tâche supprimée changent aussi la liste des fils. */
+/** Les commandes parmi les actions : ce que les terminaux et les lancements savent lire. */
+export const commandsOf = (actions: readonly ActionDto[]): ProjectActionDto[] =>
+  actions.filter((action): action is ProjectActionDto => action.type === 'command')
+
+function useInvalidateWithConversations() {
+  const queryClient = useQueryClient()
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+  }
 }
 
 function useInvalidate() {
@@ -44,21 +64,47 @@ function useInvalidate() {
   }
 }
 
+/** Le corps d'une tâche d'agent : le même que celui d'une commande, la nature en plus. */
+export type AgentActionBody = ScheduleInput & { type: 'agent' }
+
+/** Crée dans un projet une commande ou, avec `type: 'agent'`, une tâche d'agent. */
 export function useCreateAction(projectId: string) {
-  const invalidate = useInvalidate()
+  const invalidate = useInvalidateWithConversations()
   return useMutation({
-    mutationFn: (input: CreateProjectActionBody) =>
-      api.post<ProjectActionDto>(`/api/projects/${projectId}/actions`, input),
+    mutationFn: (input: CreateProjectActionBody | AgentActionBody) =>
+      api.post<ActionDto>(`/api/projects/${projectId}/actions`, input),
     onSuccess: () => invalidate(),
   })
 }
 
-/** La pause d'une commande planifiée n'envoie que `{ schedule: { enabled } }`. */
+/** Crée une tâche d'agent dans la portée choisie (`POST /api/actions`). */
+export function useCreateScopedAction() {
+  const invalidate = useInvalidateWithConversations()
+  return useMutation({
+    mutationFn: ({ target, input }: { target: ScheduleTarget; input: ScheduleInput }) =>
+      api.post<ScheduledTaskDto>('/api/actions', { ...input, ...target, type: 'agent' }),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/**
+ * La pause d'une commande planifiée n'envoie que `{ schedule: { enabled } }` ; celle d'une
+ * tâche d'agent, `{ enabled }`.
+ */
 export function useUpdateAction() {
+  const invalidate = useInvalidateWithConversations()
+  return useMutation({
+    mutationFn: ({ id, ...patch }: { id: string } & (UpdateProjectActionBody | Partial<ScheduleInput & { enabled: boolean }>)) =>
+      api.patch<ActionDto>(`/api/actions/${id}`, patch),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** Refuse une proposition : la commande revient à ce qui a été validé, ou disparaît. */
+export function useRejectAction() {
   const invalidate = useInvalidate()
   return useMutation({
-    mutationFn: ({ id, ...patch }: { id: string } & UpdateProjectActionBody) =>
-      api.patch<ProjectActionDto>(`/api/actions/${id}`, patch),
+    mutationFn: (id: string) => api.post<ProjectActionDto | undefined>(`/api/actions/${id}/reject`),
     onSuccess: () => invalidate(),
   })
 }
@@ -87,7 +133,7 @@ export function useActionRuns(actionId: string | null) {
 }
 
 export function useDeleteAction() {
-  const invalidate = useInvalidate()
+  const invalidate = useInvalidateWithConversations()
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/actions/${id}`),
     onSuccess: () => invalidate(),
@@ -138,6 +184,52 @@ export function useRunAction() {
       invalidate(action.projectId)
       if (result.terminal && reveal) showTerminal(result.terminal.id)
     },
+  })
+}
+
+/** Lance une tâche d'agent : `skipCheck` passe outre son script de vérification. */
+export function useRunAgentAction() {
+  const invalidate = useInvalidateWithConversations()
+  return useMutation({
+    mutationFn: ({ id, skipCheck = false }: { id: string; skipCheck?: boolean }) =>
+      api.post<ScheduledRunDto>(`/api/actions/${id}/run`, { skipCheck }),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** Révoque un accord durable de la tâche (#689) : la demande suivante est de nouveau posée. */
+export function useRevokeTaskGrant() {
+  const invalidate = useInvalidateWithConversations()
+  return useMutation({
+    mutationFn: ({ taskId, grantId }: { taskId: string; grantId: string }) =>
+      api.delete<void>(`/api/actions/${taskId}/grants/${grantId}`),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** Joue un script de vérification sans rien lancer ; rien n'est mis en cache. */
+export function useTestActionCheck(projectId: string) {
+  return useMutation({
+    mutationFn: (input: { script: string; timeoutSeconds: number; taskId?: string }) =>
+      api.post<ScheduleCheckResultDto>(`/api/projects/${projectId}/actions/check-test`, input),
+  })
+}
+
+/** Comme `useTestActionCheck`, joué où la portée tourne : le vault, le dossier de données. */
+export function useTestScopedActionCheck() {
+  return useMutation({
+    mutationFn: ({ target, ...input }: { target: ScheduleTarget; script: string; timeoutSeconds: number; taskId?: string }) =>
+      api.post<ScheduleCheckResultDto>('/api/actions/check-test', { ...input, ...target }),
+  })
+}
+
+/** Approuve le script de vérification d'une tâche d'agent. */
+export function useApproveActionCheck() {
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: ({ id, script }: { id: string; script: string }) =>
+      api.post<ScheduledTaskDto>(`/api/actions/${id}/check/approve`, { script }),
+    onSuccess: () => invalidate(),
   })
 }
 

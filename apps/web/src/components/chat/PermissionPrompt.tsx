@@ -39,7 +39,7 @@ export const PermissionPrompt = memo(function PermissionPrompt({
     setError(null)
     try {
       await decidePermission(conversationId, permission.id, decision, scope)
-      if (scope === 'task') void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
+      if (scope === 'task') void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
     } catch (err) {
       // L'événement `permission.resolved` viendra du serveur : on n'anticipe pas
       // l'état ici, sinon l'affichage cesserait d'être un pur fold du journal.

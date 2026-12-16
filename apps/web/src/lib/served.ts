@@ -77,8 +77,8 @@ const measured = (tree: TreeRef | null): Partial<ServedTree> => (tree ?? {}) as 
 
 /** Ce que sert un service en marche ; null s'il est arrêté ou n'est pas un service. */
 export function servedOf<T extends TreeRef>(item: Automation, trees: readonly T[]): ServedVersion<T> | null {
-  if (item.live?.kind !== 'service' || item.source.kind !== 'action') return null
-  const { action } = item.source
+  if (item.live?.kind !== 'service' || item.source.type !== 'command') return null
+  const action = item.source
   if (!action.service) return null
   return versionOf(item, action, action.service, item.live.ports, item.live.href, trees)
 }
@@ -141,8 +141,8 @@ export interface ServedInstance<T extends TreeRef = TreeRef> {
  * pour le détail (SRV-6) ; vide pour un autre placement.
  */
 export function servedInstances<T extends TreeRef>(item: Automation, trees: readonly T[]): ServedInstance<T>[] {
-  if (item.source.kind !== 'action') return []
-  const { action } = item.source
+  if (item.source.type !== 'command') return []
+  const action = item.source
   if (action.placement !== 'per-worktree') return []
   return (action.instances ?? []).map((state) => {
     const running = SERVICE_RUNNING.includes(state.state)

@@ -34,7 +34,7 @@ const TREES: ServedBlockTree[] = [
 const INDEX = servedIndex([SERVICE_ON, SERVICE_TREE], TREES)
 const AT_ROOT = INDEX.byAutomation.get(SERVICE_ON.id)!
 const IN_TREE = INDEX.byAutomation.get(SERVICE_TREE.id)!
-const action = (item: typeof SERVICE_ON) => (item.source.kind === 'action' ? item.source.action : null)!
+const action = (item: typeof SERVICE_ON) => (item.source.type === 'command' ? item.source : null)!
 
 function Lines() {
   return (

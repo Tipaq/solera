@@ -101,7 +101,7 @@ test('paneOffersExpand : « Agrandir le panneau » en édition ou en choix, sous
   assert.equal(PANE_EDIT_MIN_WIDTH, 360)
   const edit = { mode: 'edit', seed: {}, back: null } as const
   const pick = { mode: 'pick' } as const
-  const detail = { mode: 'detail', id: 'a-1', review: false } as const
+  const detail = { mode: 'detail', id: '1', review: false } as const
   assert.equal(paneOffersExpand(edit, 320), true)
   assert.equal(paneOffersExpand(pick, 359), true)
   assert.equal(paneOffersExpand(edit, 360), false)
