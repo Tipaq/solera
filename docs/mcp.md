@@ -78,8 +78,8 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
   `read_session_messages`) : un client hors session n'a pas de tour où être relancé ;
   `read_conversation` avec `wait_seconds` en tient lieu.
 - Les demandes qui attendent le clic d'une personne (`move_conversation`,
-  `propose_cards`, `request_decision`), `update_cards`, qui en dépose ou range la carte
-  d'une session, et `create_project` : en mode global,
+  `request_decision`), `write_cards`, dont `update` et `draft` en déposent ou rangent la
+  carte d'une session, et `create_project` : en mode global,
   l'appelant est cette personne. Les familles d'autorisation, qui bornent ce qu'un agent
   fait sans l'utilisateur, ne s'y appliquent donc pas : la barrière est la portée `mcp`
   du jeton.
@@ -234,4 +234,6 @@ de passerelle stdio.
   les tests de portée par le jeton et la route. Les outils sont comparés, catalogue et
   réponses, à ce que rendait l'ancien `solera-mcp.mjs`, retiré en #365 : ses réponses
   sont figées dans `test/fixtures/mcp-legacy-responses.json` (relues par
-  `mcp-legacy-responses.ts`) et `test/fixtures/mcp-card-tools-legacy.json`.
+  `mcp-legacy-responses.ts`). Aucun outil n'est appelable sans être annoncé (#792) : un
+  nom retiré (`update_cards`, `create_card`, `list_actions`…) rend « Outil retiré » avec
+  son remplaçant (`unknownToolText`).

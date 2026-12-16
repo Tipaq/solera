@@ -5,7 +5,7 @@ import { MAX_DRAFT_CARDS, cardColumnSchema, type CardColumn } from '@solera/prot
 import { globalVariant } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
 import { STEP_TO_COLUMNS, stepRefusal } from './steps.js'
-import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpTool, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
+import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { AGENT_CARD_COLUMNS, AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
 import { MAX_PRECISION_CHARS, PREPARING_TARGETS, ownCardIdOf, planPrecision, planRewrite } from '../sessions/card-gestures.js'
 import { Refusal } from '../sessions/refusal.js'
@@ -57,7 +57,7 @@ export const createCardTool = defineTool({
 export const linkCardTool = defineTool({
   name: 'link_card',
   description:
-    "Rattache cette session à une carte du projet, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes et update_cards deviennent les tiens. Seulement si la session n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
+    "Rattache cette session à une carte du projet, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes et `write_cards` (type `update`) deviennent les tiens. Seulement si la session n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -69,7 +69,7 @@ export const linkCardTool = defineTool({
 export const relateCardsTool = defineTool({
   name: 'relate_cards',
   description:
-    "Pose ou retire un lien informatif entre deux cartes du projet : `related` (« liée à », dans les deux sens) quand l'une éclaire l'autre — même sujet vu d'un autre angle, une décision prise dans l'une qui touche l'autre ; `duplicate_of` (« doublon de ») quand `card` demande la même chose que `target`, l'originale. Ces liens ne changent ni l'ordre du travail ni la colonne : tu les poses seul, sur n'importe quelle carte, et une note sur `card` le dit. Pas pour dire qu'une carte attend une autre : c'est un lien « bloque », que tu proposes avec update_cards. Un doublon n'est pas clos par ce lien : la fiche propose à l'utilisateur de l'abandonner.",
+    "Pose ou retire un lien informatif entre deux cartes du projet : `related` (« liée à », dans les deux sens) quand l'une éclaire l'autre — même sujet vu d'un autre angle, une décision prise dans l'une qui touche l'autre ; `duplicate_of` (« doublon de ») quand `card` demande la même chose que `target`, l'originale. Ces liens ne changent ni l'ordre du travail ni la colonne : tu les poses seul, sur n'importe quelle carte, et une note sur `card` le dit. Pas pour dire qu'une carte attend une autre : c'est un lien « bloque », que tu proposes avec `write_cards` (type `update`). Un doublon n'est pas clos par ce lien : la fiche propose à l'utilisateur de l'abandonner.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -239,7 +239,7 @@ function stepLookup(ctx: McpToolContext, own: OwnCard | null): IsStep {
 function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
   const number = change.card ?? own?.number
   if (number === undefined) {
-    return "Cette session n'est rattachée à aucune carte : donne `card`, ou rattache-la avec link_card si une carte décrit ton travail."
+    return "Cette session n'est rattachée à aucune carte : donne `card`, ou rattache-la avec `write_cards` (type `take`) si une carte décrit ton travail."
   }
   const mine = own !== null && number === own.number
   const gestures: OwnGesture[] = []
@@ -423,8 +423,7 @@ const resultText = (result: McpToolResult) => result.content.map((part) => (part
 /**
  * `write_cards` (#769) : l'outil d'écriture unique des cartes. Une liste de changements
  * typés, chacun passant par le geste qui existait déjà, avec ses droits et ses plafonds :
- * le code les applique, la description ne les répète pas. Les anciens outils restent
- * appelables, sans être annoncés, le temps que les clients migrent.
+ * le code les applique, la description ne les répète pas.
  */
 const withType = <T extends string, S extends z.ZodObject>(type: T, schema: S) => z.object({ type: z.literal(type), ...schema.shape })
 
@@ -485,12 +484,7 @@ export const writeCardsTool = defineTool({
   },
 })
 
-/** Un ancien outil, appelable sans être annoncé : `write_cards` le remplace. */
-export const asLegacy = <S extends z.ZodObject>(tool: McpTool<S>): McpTool<S> => ({ ...tool, legacy: true })
-
-export const CARD_TOOLS = [writeCardsTool, updateCardsTool, createCardTool, linkCardTool, relateCardsTool, proposeCardsTool].map((tool) =>
-  tool === writeCardsTool ? tool : asLegacy(tool as McpTool),
-)
+export const CARD_TOOLS = [writeCardsTool]
 
 /** Au nom du compte : la carte a cet auteur, sans note de provenance (`createCardFor`). */
 export const createCardGlobalTool = globalVariant(createCardTool, { project: 'required', description: CREATE_CARD_DESCRIPTION })

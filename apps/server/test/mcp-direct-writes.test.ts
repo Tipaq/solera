@@ -280,7 +280,7 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
   await sameCall(author, 'read_session_messages', {})
 })
 
-test('add_card_note : mêmes réponses, la note signée de la session, et le board relu', async (t) => {
+test('write_cards (note) : la note signée de la session, et le board relu', async (t) => {
   const h = await harness(t)
   h.db.insert(cards).values([
     { id: 'mine', projectId: 'project', number: 1, title: 'Ma carte', column: 'in_progress', createdBy: 'owner', createdAt: 1, updatedAt: 1 },
@@ -293,12 +293,11 @@ test('add_card_note : mêmes réponses, la note signée de la session, et le boa
   const lists: unknown[] = []
   h.bus.on('lists', (event) => lists.push(event))
 
-  assert.match((await sameCall(author, 'add_card_note', { body: 'Essayé X, sans succès.' })).text, /carte #1 « Ma carte »/)
-  assert.match((await sameCall(author, 'add_card_note', { card: 2, body: 'Contrainte : Y.' })).text, /carte #2 « Une autre »/)
-  await sameCall(author, 'add_card_note', { card: 9, body: 'Hé.' })
-  await sameCall(author, 'add_card_note', { card: 1.5, body: 'Hé.' })
-  await sameCall(author, 'add_card_note', { body: ' ' })
-  await sameCall(loose, 'add_card_note', { body: 'Hé.' })
+  const note = (side: typeof author, args: object) => side.served.call('write_cards', { changes: [{ type: 'note', ...args }] })
+  assert.match((await note(author, { body: 'Essayé X, sans succès.' })).text, /carte #1 « Ma carte »/)
+  assert.match((await note(author, { card: 2, body: 'Contrainte : Y.' })).text, /carte #2 « Une autre »/)
+  for (const args of [{ card: 9, body: 'Hé.' }, { card: 1.5, body: 'Hé.' }, { body: ' ' }]) assert.equal((await note(author, args)).isError, true, JSON.stringify(args))
+  assert.equal((await note(loose, { body: 'Hé.' })).isError, true)
 
   const notes = h.db.select().from(cardNotes).all()
   assert.equal(notes.length, 2)

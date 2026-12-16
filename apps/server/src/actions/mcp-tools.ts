@@ -185,8 +185,7 @@ export const listActionsTool = defineTool({
  * `manage_actions` (#771) : un seul outil de gestion pour ce que Solera lance, commande
  * (un bouton, un service, une commande planifiée) ou session d'agent (une tâche planifiée).
  * Chaque changement passe par le geste qui existait, avec ses validations et sa relecture
- * par l'utilisateur ; la cadence se juge au même endroit (`parseAgentCadence`). Les
- * anciens outils restent appelables, sans être annoncés.
+ * par l'utilisateur ; la cadence se juge au même endroit (`parseAgentCadence`).
  */
 const MAX_ACTION_CHANGES = 10
 

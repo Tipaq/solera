@@ -76,7 +76,7 @@ export function git(cwd: string, ...args: string[]): string {
 // `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
 // `manage_actions` (#771) remplace ces trois outils en mode session ; le mode global garde `schedule_task`.
 const ACTIONS_MERGED = new Set(['manage_actions', 'list_actions', 'register_action', 'schedule_task'])
-const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
+const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'create_card', 'push_branch', 'open_pr'])
 
 /**
  * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le

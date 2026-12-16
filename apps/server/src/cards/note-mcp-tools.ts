@@ -56,7 +56,7 @@ export const addCardNoteTool = defineTool({
       return toolText(
         named || !conversationId
           ? `Aucune carte #${args.card ?? '?'} dans ce projet. list_cards donne leurs numéros.`
-          : "Cette session n'est rattachée à aucune carte. Donne `card` pour écrire sur une autre, ou rattache-la d'abord avec link_card si c'est bien son sujet.",
+          : "Cette session n'est rattachée à aucune carte. Donne `card` pour écrire sur une autre, ou rattache-la d'abord avec `write_cards` (type `take`) si c'est bien son sujet.",
         true,
       )
     }

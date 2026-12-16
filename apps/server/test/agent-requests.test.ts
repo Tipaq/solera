@@ -199,11 +199,11 @@ test('start_session refuses deep launch chains, but not a session that launches 
   assert.equal(many.isError, undefined, many.content[0]!.text)
 })
 
-test('create_card opens a todo card and says which session opened it', async (t) => {
+test('write_cards (create) opens a todo card and says which session opened it', async (t) => {
   const { db, conversation, mcp } = await harness(t)
   conversation('parent')
 
-  const result = await mcp('parent', 'create_card', { title: 'Titre tronqué', description: 'Voir la sidebar.' })
+  const result = await mcp('parent', 'write_cards', { changes: [{ type: 'create', title: 'Titre tronqué', description: 'Voir la sidebar.' }] })
   assert.equal(result.isError, undefined, result.content[0]?.text)
   const card = db.select().from(cards).get()!
   assert.equal(card.number, 1)

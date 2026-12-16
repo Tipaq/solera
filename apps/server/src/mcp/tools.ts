@@ -93,8 +93,6 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   family: McpFamily
   /** `session` par défaut. */
   mode?: McpMode
-  /** Remplacé par un autre outil : toujours appelable pour les clients qui migrent, mais plus annoncé. */
-  legacy?: boolean
   /**
    * Ce que la famille ne dit pas : un outil sans objet pour cet appelant (un fil libre,
    * une session de revue) n'est ni listé ni servi. Retiré plutôt que refusé à l'appel.
@@ -174,7 +172,7 @@ export class McpToolCatalog {
 
   offered(caller: McpCaller, families: Set<McpFamily>, app: AppContext): ListedTool[] {
     return [...this.byKey.values()]
-      .filter((tool) => !tool.legacy && (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
+      .filter((tool) => (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
       .map((tool) => listed(tool, tool.listedFor?.(caller) ?? null))
   }
 
@@ -183,6 +181,28 @@ export class McpToolCatalog {
     if (!parsed.success) return toolText(`Arguments invalides pour ${tool.name} : ${z.prettifyError(parsed.error)}`, true)
     return tool.handler(parsed.data, ctx)
   }
+}
+
+/**
+ * Les outils retirés (#792), avec ce qui les remplace : un agent lancé avec l'ancienne
+ * liste qui les appelle encore reçoit de quoi corriger, pas un « inconnu ».
+ */
+const REMOVED_TOOLS: Record<string, string> = {
+  update_cards: 'write_cards',
+  create_card: 'write_cards',
+  link_card: 'write_cards',
+  relate_cards: 'write_cards',
+  propose_cards: 'write_cards',
+  add_card_note: 'write_cards',
+  list_actions: 'manage_actions (type `list`)',
+  register_action: 'manage_actions (type `command`)',
+  schedule_task: 'manage_actions',
+}
+
+/** Le refus d'un nom que le catalogue ne sert pas, avec son remplaçant s'il a été retiré. */
+export function unknownToolText(name: string): string {
+  const instead = REMOVED_TOOLS[name]
+  return instead ? `Outil retiré : ${name}. Utilise ${instead}.` : `Outil inconnu : ${name}`
 }
 
 const keyOf = (mode: McpMode, name: string) => `${mode}:${name}`

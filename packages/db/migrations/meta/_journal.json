@@ -708,6 +708,13 @@
       "when": 1797366613769,
       "tag": "0104_fusion_actions_taches",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1797366713769,
+      "tag": "0105_accords_manage_actions",
+      "breakpoints": true
     }
   ]
 }

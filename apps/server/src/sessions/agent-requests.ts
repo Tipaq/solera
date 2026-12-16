@@ -589,7 +589,7 @@ export class AgentRequests {
     // Les cases des descriptions sont devenues des sous-cartes (#450) : ces genres ne
     // restent dans le schéma que pour l'historique.
     if (request.kind === 'edit_subtasks' || request.kind === 'promote_subtask') {
-      throw new Refusal('Les sous-tâches en cases n’existent plus : une étape est une carte enfant, à créer avec create_card et `parent`.')
+      throw new Refusal('Les sous-tâches en cases n’existent plus : une étape est une carte enfant, à créer avec `write_cards` (type `create`) et `parent`.')
     }
     if (request.kind === 'link_card') {
       return { text: linkOwnConversation(this.ctx.db, requester, project.id, payload) }
@@ -929,7 +929,7 @@ export class AgentRequests {
     }
     if (depth >= MAX_LAUNCH_DEPTH) {
       throw new Refusal(
-        `Refusé : cette session a elle-même été lancée par une session qui l'avait été (${depth} niveaux). Au-delà de ${MAX_LAUNCH_DEPTH}, plus de lancement en chaîne. Crée plutôt une carte avec create_card, ou propose à l'utilisateur de lancer la session lui-même.`,
+        `Refusé : cette session a elle-même été lancée par une session qui l'avait été (${depth} niveaux). Au-delà de ${MAX_LAUNCH_DEPTH}, plus de lancement en chaîne. Crée plutôt une carte avec \`write_cards\` (type \`create\`), ou propose à l'utilisateur de lancer la session lui-même.`,
       )
     }
 
@@ -952,7 +952,7 @@ export class AgentRequests {
       .all()
     if ((recent?.total ?? 0) >= LAUNCHES_PER_HOUR) {
       throw new Refusal(
-        `Refusé : ce compte a déjà lancé ${LAUNCHES_PER_HOUR} sessions dans l'heure depuis un client MCP. Crée des cartes avec create_card pour le reste, ou lance-les depuis Solera.`,
+        `Refusé : ce compte a déjà lancé ${LAUNCHES_PER_HOUR} sessions dans l'heure depuis un client MCP. Crée des cartes avec \`write_cards\` (type \`create\`) pour le reste, ou lance-les depuis Solera.`,
       )
     }
   }
@@ -1246,7 +1246,7 @@ export class AgentRequests {
     }
     if (requester.scheduleId) {
       throw new Refusal(
-        "Refusé : cette session est elle-même un tir planifié. Une tâche qui en crée d'autres se multiplierait sans personne pour l'arrêter ; ouvre une carte avec create_card.",
+        "Refusé : cette session est elle-même un tir planifié. Une tâche qui en crée d'autres se multiplierait sans personne pour l'arrêter ; ouvre une carte avec `write_cards` (type `create`).",
       )
     }
 
@@ -1986,7 +1986,7 @@ export class AgentRequests {
     return [
       `Brouillon déposé : ${draft.cards.length} carte(s)${parent}.${waiting.length > 0 ? ' Il remplace le précédent, qui attendait encore.' : ''}`,
       "Rien n'est créé : le bloc s'affiche dans cette session, la personne le corrige puis clique « Créer ». Tu recevras alors un message avec les numéros des cartes.",
-      "Termine ton tour maintenant. Si elle demande d'autres corrections dans la session, redépose un brouillon entier avec propose_cards : il remplacera celui-ci.",
+      "Termine ton tour maintenant. Si elle demande d'autres corrections dans la session, redépose un brouillon entier avec `write_cards` (type `draft`) : il remplacera celui-ci.",
     ].join('\n')
   }
 
@@ -2270,7 +2270,7 @@ export class AgentRequests {
     const target = AGENT_CARD_TARGETS.find((value) => value === payload.column)
     if (!target) {
       throw new Refusal(
-        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
+        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec \`write_cards\` (type \`update\`), et une raison.`,
       )
     }
     const ownId = ownCardIdOf(requester)
@@ -2292,12 +2292,12 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette session n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
+        "Cette session n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec `write_cards` (type `take`) si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
       throw new Refusal(
-        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec update_cards et une raison.`,
+        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec \`write_cards\` (type \`update\`) et une raison.`,
       )
     }
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
@@ -2317,7 +2317,7 @@ export class AgentRequests {
         body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
       })
       return on
-        ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.`
+        ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec \`write_cards\` (type \`note\`) ; ramène-la en in_progress quand tu reprends.`
         : `Carte #${card.number} « ${card.title} » : plus rien à préciser, elle reste « à faire ».`
     }
     const column: CardColumn = target
@@ -2378,7 +2378,7 @@ export class AgentRequests {
     const card = cardByNumber(this.ctx.db, project.id, payload.card as number)
     const mother = { id: requester.id, cardId: requester.cardId }
     const refusal = stepRefusal(this.ctx.db, mother, card, column)
-    if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec update_cards et une raison.`)
+    if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec \`write_cards\` (type \`update\`) et une raison.`)
     if (card.column === column) return `L'étape #${card.number} « ${card.title} » est déjà en « ${COLUMN_WORDS[column]} ».`
 
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
@@ -2482,7 +2482,7 @@ export class AgentRequests {
         throw new Refusal('Refusé : cette session est confinée, et une commande planifiée tournerait hors de son confinement. Propose-la à l’utilisateur.')
       }
       if (requester.scheduleId) {
-        throw new Refusal("Refusé : cette session est elle-même un tir planifié. Ouvre plutôt une carte avec create_card.")
+        throw new Refusal("Refusé : cette session est elle-même un tir planifié. Ouvre plutôt une carte avec `write_cards` (type `create`).")
       }
     }
     if (payload.schedule !== undefined) fields.schedule = parseActionSchedule(payload.schedule, !updating)
