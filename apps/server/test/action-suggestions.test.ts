@@ -245,7 +245,7 @@ async function harness(t: TestContext) {
   })
   registerErrorHandler(app)
   const sessions = { workingDirectory: () => worktree } as unknown as SessionManager
-  registerActionRoutes(app, { db, config }, sessions, runner)
+  registerActionRoutes(app, { db, config }, sessions, runner, { list: async () => [] } as never)
   t.after(() => app.close())
 
   const tryCommand = (body: object, projectId = 'project') =>

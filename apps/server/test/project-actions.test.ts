@@ -67,7 +67,7 @@ async function harness(t: TestContext, sandbox?: EnvironmentProvider) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerActionRoutes(app, { db, config } as never, sessions, runner)
+  registerActionRoutes(app, { db, config } as never, sessions, runner, { list: async () => [] } as never)
   t.after(() => app.close())
 
   const served = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })

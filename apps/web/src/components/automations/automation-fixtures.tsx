@@ -16,7 +16,7 @@ const HOUR = 60 * MIN
 
 function action(id: string, extra: Partial<ProjectActionDto>): Automation {
   const shown = {
-    id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
+    type: 'command' as const, id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
     url: null, placement: 'follow' as const, pinnedBranch: null, status: 'approved' as const, agentConversationId: null, agentConversationTitle: null, createdAt: NOW,
     updatedAt: NOW, service: null, instances: [], lastRun: null, runs: [], onDemand: true, schedule: null, ...extra,
   }

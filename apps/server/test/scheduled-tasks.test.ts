@@ -44,6 +44,7 @@ import { createAction, listActionRows, loadAction } from '../src/actions/actions
 import { approveScheduleCheck, createScheduledTask, deleteScheduledTask, findAgentAction, tasksToDto, updateScheduledTask } from '../src/scheduler/tasks.js'
 import { instanceInfo } from '../src/instance/profile.js'
 import { HttpError, registerErrorHandler } from '../src/http/errors.js'
+import { registerActionRoutes } from '../src/http/routes/actions.js'
 import { registerScheduleRoutes } from '../src/http/routes/schedules.js'
 import { agentCwd } from '../src/workspace.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
@@ -925,13 +926,16 @@ async function scopedHarness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, as)).get()
   })
   registerErrorHandler(app)
-  registerScheduleRoutes(app, { db, config } as never, sessions, registry, scheduler)
+  const handlers = registerScheduleRoutes(app, { db, config } as never, sessions, registry, scheduler)
+  // Le contrat unique : seules les commandes ont besoin du lanceur, et ces tests n'en lisent que la ligne.
+  const commandRunner = { toDtos: async (rows: { id: string }[]) => rows.map((row) => ({ type: 'command', id: row.id })) }
+  registerActionRoutes(app, { db, config } as never, sessions, commandRunner as never, handlers)
   t.after(() => app.close())
 
-  const call = async (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, user = 'owner') => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, user = 'owner') => {
     as = user
     const response = await app.inject({ method, url, payload })
-    return { status: response.statusCode, body: response.json() as ScheduledTaskDto & { error?: { code: string } } & { stdout?: string } }
+    return { status: response.statusCode, body: (response.body ? response.json() : null) as ScheduledTaskDto & { error?: { code: string } } & { stdout?: string } }
   }
   const body = (overrides: object = {}) => ({ name: 'Ménage', agent: 'claude', config: DEFAULT_CLAUDE_CONFIG, prompt: 'Range.', cadence: null, ...overrides })
   const useVault = () => {
@@ -1155,4 +1159,51 @@ test('a command and an agent task share the actions table without seeing each ot
   // Supprimer l'un laisse l'autre.
   deleteScheduledTask(db, agent.id)
   assert.deepEqual(db.select({ id: actions.id }).from(actions).all(), [{ id: command.id }])
+})
+
+test('/api/actions serves both natures and routes by the type of the row', async (t) => {
+  const { db, call, body } = await scopedHarness(t)
+  const created = await call('POST', '/api/projects/project/actions', body({ type: 'agent' }))
+  assert.equal(created.status, 201, JSON.stringify(created.body))
+  assert.equal(created.body.type, 'agent')
+  const id = created.body.id
+  const command = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'pnpm test' }, null)
+
+  const list = await call('GET', '/api/actions')
+  const types = (list.body as unknown as { type: string; id: string }[]).map((row) => `${row.type}:${row.id}`).sort()
+  assert.deepEqual(types, [`agent:${id}`, `command:${command.id}`].sort())
+
+  const patched = await call('PATCH', `/api/actions/${id}`, { name: 'Autre' })
+  assert.equal(patched.status, 200, JSON.stringify(patched.body))
+  assert.equal(patched.body.name, 'Autre')
+
+  const runNow = await call('POST', `/api/actions/${id}/run`, {})
+  assert.notEqual(runNow.status, 404)
+
+  // Hors projet : la création par /api/actions demande la nature, et la portée.
+  const outside = await call('POST', '/api/actions', body({ type: 'agent', scope: 'none' }))
+  assert.equal(outside.status, 201, JSON.stringify(outside.body))
+  assert.equal(outside.body.type, 'agent')
+  assert.equal((await call('GET', '/api/actions', undefined, 'other')).body.length, 0)
+  assert.equal((await call('POST', '/api/actions', body({ scope: 'none' }))).status, 400)
+
+  // Le script d'essai suit.
+  const tried = await call('POST', '/api/actions/check-test', { scope: 'none', script: 'echo ok' })
+  assert.equal(tried.status, 200, JSON.stringify(tried.body))
+
+  // Les anciens chemins répondent encore, sur les mêmes lignes.
+  assert.equal(((await call('GET', '/api/schedules')).body as unknown as unknown[]).length, 2)
+
+  // Une nature ne passe pas par les routes de l'autre.
+  const wrongA = await call('POST', `/api/actions/${id}/approve`)
+  assert.equal(wrongA.status, 400)
+  assert.equal(wrongA.body.error?.code, 'action_wrong_type')
+  const wrongB = await call('POST', `/api/actions/${command.id}/check/approve`, { script: 'x' })
+  assert.equal(wrongB.status, 400)
+  assert.equal(wrongB.body.error?.code, 'action_wrong_type')
+  assert.equal((await call('DELETE', `/api/actions/${command.id}/grants/g`)).status, 400)
+
+  const removed = await call('DELETE', `/api/actions/${id}`)
+  assert.equal(removed.status, 204)
+  assert.equal(db.select().from(actions).where(eq(actions.id, id)).all().length, 0)
 })

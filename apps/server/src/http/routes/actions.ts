@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
-import { conversations, projects, worktrees } from '@solera/db'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { actions, conversations, projects, worktrees } from '@solera/db'
 import {
   actionPlaceBodySchema,
   createProjectActionBodySchema,
@@ -8,9 +8,11 @@ import {
   serviceActionControlSchema,
   tryProjectActionBodySchema,
   updateProjectActionBodySchema,
+  type ActionDto,
   type ActionRunDetailDto,
   type ActionSuggestion,
   type ProjectActionDto,
+  type ScheduledTaskDto,
 } from '@solera/protocol'
 import { listsChanged } from '../../events/server-bus.js'
 import {
@@ -29,8 +31,9 @@ import { readSuggestions, withoutExisting } from '../../actions/suggestions.js'
 import { requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { AppContext } from '../context.js'
-import { conflict, notFound } from '../errors.js'
+import { badRequest, conflict, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
+import type { AgentActionHandlers } from './schedules.js'
 
 /**
  * Actions de projet.
@@ -39,14 +42,32 @@ import { requireUser } from '../require-user.js'
  * actions. Une action n'exécute rien qu'un terminal du même projet ne permette déjà ;
  * ce qui la distingue, c'est qu'un agent peut l'écrire, d'où le passage obligé par la
  * relecture avant qu'un clic la lance.
+ *
+ * Le contrat est unique : `/api/actions` rend aussi les tâches d'agent (`type: 'agent'`),
+ * et les routes par identifiant aiguillent sur la nature de la ligne. Les gestionnaires
+ * des tâches sont ceux de `schedules.ts`, qui garde ses anciens chemins en alias.
  */
 export function registerActionRoutes(
   app: FastifyInstance,
   ctx: AppContext,
   sessions: SessionManager,
   runner: ActionRunner,
+  agent: AgentActionHandlers,
 ): void {
+  /** La nature de la ligne ; absente, l'identifiant ne désigne rien (404 par le chemin « commande »). */
+  const typeOf = (actionId: string) =>
+    ctx.db.select({ type: actions.type }).from(actions).where(eq(actions.id, actionId)).get()?.type
+
+  /** Les routes propres à une commande, ou à une tâche : l'autre nature reçoit une 400 claire. */
+  const requireType = (actionId: string, wanted: 'command' | 'agent') => {
+    const type = typeOf(actionId)
+    if (type && type !== wanted) {
+      throw badRequest('action_wrong_type', `This route is for ${wanted} actions; this one is of type ${type}.`)
+    }
+  }
+
   const guardAction = (actionId: string, userId: string) => {
+    requireType(actionId, 'command')
     const action = loadAction(ctx.db, actionId)
     const project = requireVisibleProject(ctx.db, action.projectId, userId)
     return { action, project }
@@ -83,13 +104,18 @@ export function registerActionRoutes(
   }
 
   /** Toutes les actions visibles : la palette les propose tous projets confondus. */
-  app.get('/api/actions', async (request): Promise<ProjectActionDto[]> => {
+  app.get('/api/actions', async (request): Promise<ActionDto[]> => {
     const user = requireUser(request)
     const visible = ctx.db.select({ id: projects.id }).from(projects).where(visibilityFilter(user.id)).all()
-    return runner.toDtos(listActionRows(ctx.db, visible.map((project) => project.id)))
+    const commands = await runner.toDtos(listActionRows(ctx.db, visible.map((project) => project.id)))
+    return [...commands, ...(await agent.list(request))]
   })
 
-  app.post('/api/projects/:id/actions', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  const changed = { onResponse: listsChanged(sessions.statusBus) }
+  const bodyType = (request: FastifyRequest) => (request.body as { type?: unknown } | null | undefined)?.type
+
+  app.post('/api/projects/:id/actions', changed, async (request, reply) => {
+    if (bodyType(request) === 'agent') return agent.createInProject(request, reply)
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     requireVisibleProject(ctx.db, id, user.id)
@@ -97,6 +123,18 @@ export function registerActionRoutes(
     const row = createAction(ctx.db, id, body, null)
     return reply.status(201).send(await runner.toDto(row))
   })
+
+  /** Création hors projet (le vault, l'instance, nulle part) : seule une tâche d'agent s'y crée. */
+  app.post('/api/actions', changed, async (request, reply) => {
+    if (bodyType(request) !== 'agent') {
+      throw badRequest('action_scope_requires_agent', "An action outside a project is an agent action: send `type: 'agent'`.")
+    }
+    return agent.createScoped(request, reply)
+  })
+
+  /** L'essai d'un script de vérification : propre aux tâches d'agent. */
+  app.post('/api/projects/:id/actions/check-test', (request) => agent.checkTestInProject(request))
+  app.post('/api/actions/check-test', (request) => agent.checkTestScoped(request))
 
   /** « Trouvé dans le dépôt » : ce que la racine du projet sait lancer, moins ses boutons. */
   app.get('/api/projects/:id/actions/suggestions', async (request): Promise<ActionSuggestion[]> => {
@@ -116,9 +154,10 @@ export function registerActionRoutes(
     return reply.status(201).send(await runner.tryCommand(id, attempt, base, conversationId ?? null, user.id))
   })
 
-  app.patch('/api/actions/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ProjectActionDto> => {
+  app.patch('/api/actions/:id', changed, async (request): Promise<ActionDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
+    if (typeOf(id) === 'agent') return agent.patch(request)
     const { action } = guardAction(id, user.id)
     const patch = updateProjectActionBodySchema.parse(request.body)
     const next = updateAction(ctx.db, action, patch, null)
@@ -164,18 +203,20 @@ export function registerActionRoutes(
     return runDetails(ctx.db, id)
   })
 
-  app.delete('/api/actions/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  app.delete('/api/actions/:id', changed, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
+    if (typeOf(id) === 'agent') return agent.remove(request, reply)
     const { action } = guardAction(id, user.id)
     await runner.forget(action)
     deleteAction(ctx.db, id)
     return reply.status(204).send()
   })
 
-  app.post('/api/actions/:id/run', async (request, reply) => {
+  app.post('/api/actions/:id/run', changed, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
+    if (typeOf(id) === 'agent') return agent.run(request, reply)
     const { action, project } = guardAction(id, user.id)
     const body = runProjectActionBodySchema.parse(request.body ?? {})
     if (!action.approvedAt) {
@@ -186,6 +227,18 @@ export function registerActionRoutes(
       switch: body.switch,
     })
     return reply.status(result.alreadyRunning ? 200 : 201).send(result)
+  })
+
+  app.delete('/api/actions/:id/grants/:grantId', changed, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    requireType(id, 'agent')
+    return agent.revokeGrant(request, reply)
+  })
+
+  app.post('/api/actions/:id/check/approve', changed, async (request): Promise<ScheduledTaskDto> => {
+    const { id } = request.params as { id: string }
+    requireType(id, 'agent')
+    return agent.approveCheck(request)
   })
 
   app.post('/api/actions/:id/service/:op', async (request) => {

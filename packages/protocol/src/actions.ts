@@ -6,6 +6,7 @@ import {
   scheduleCadenceSchema,
   type ScheduleCadence,
 } from './schedules.js'
+import type { ScheduledTaskDto } from './schedules.js'
 import type { TerminalDto } from './terminal.js'
 
 /**
@@ -152,6 +153,8 @@ const projectActionShape = {
  */
 export const createProjectActionBodySchema = z
   .object({
+    /** La nature, pour le contrat unique `/api/actions` : absente, une commande. */
+    type: z.literal('command').optional(),
     ...projectActionShape,
     schedule: actionScheduleSchema.nullable().optional(),
     onDemand: z.boolean().optional(),
@@ -269,7 +272,12 @@ export interface ActionServedVersion {
   dirtyFiles: number | null
 }
 
+/** Ce que rend `/api/actions` : une commande ou une tâche d'agent, distinguées par `type`. */
+export type ActionDto = ProjectActionDto | ScheduledTaskDto
+
 export interface ProjectActionDto {
+  /** Discriminant du contrat unique `/api/actions` (voir `ActionDto`). */
+  type: 'command'
   id: string
   projectId: string
   label: string
