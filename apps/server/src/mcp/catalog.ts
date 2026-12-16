@@ -1,4 +1,4 @@
-import { ACTION_TOOLS } from '../actions/mcp-tools.js'
+import { ACTION_TOOLS, listActionsTool, registerActionTool } from '../actions/mcp-tools.js'
 import { shareArtifactTool } from '../artifacts/mcp-tools.js'
 import { CARD_TOOLS, asLegacy, createCardGlobalTool } from '../cards/mcp-tools.js'
 import { addCardNoteGlobalTool, addCardNoteTool } from '../cards/note-mcp-tools.js'
@@ -12,7 +12,7 @@ import { INSTRUCTIONS_GLOBAL_TOOLS, INSTRUCTIONS_TOOLS } from '../instructions/m
 import { MEMORY_GLOBAL_TOOLS, MEMORY_TOOLS } from '../memory/mcp-tools.js'
 import { listProjectsTool, setProjectImageTool } from '../projects/mcp-tools.js'
 import { REVIEW_TOOLS } from '../reviews/mcp-tools.js'
-import { scheduleTaskGlobalTool } from '../scheduler/mcp-tools.js'
+import { scheduleTaskGlobalTool, scheduleTaskTool } from '../scheduler/mcp-tools.js'
 import {
   interruptSessionTool,
   listModelsGlobalTool,
@@ -59,6 +59,10 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...FILING_TOOLS,
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
+  // Remplacés par `manage_actions` (#771) : appelables, sans être annoncés.
+  asLegacy(listActionsTool),
+  asLegacy(registerActionTool),
+  asLegacy(scheduleTaskTool),
   ...CARD_TOOLS,
   setProjectImageTool,
   shareArtifactTool,

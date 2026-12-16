@@ -238,6 +238,29 @@ const scopes: Record<string, McpSessionScope> = {
   loose: sessionScope({ projectId: 'project', conversationId: 'loose' }),
 }
 
+test('write_cards : l\'ordre de la liste est tenu, une ligne entre deux update les sépare', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review', reason: 'PR ouverte.' },
+      { type: 'note', body: 'Entre deux.' },
+      { type: 'update', card: 2, column: 'done', reason: 'Fusionnée.' },
+    ],
+  })
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /^2\. note : /m)
+  assert.match(result.text, /^3\. update : /m)
+  // Une note en erreur au milieu : l'update d'après n'est pas appliqué, et le message dit vrai.
+  const before = h.board()
+  const refused = await author.call('write_cards', {
+    changes: [{ type: 'note', body: ' ' }, { type: 'update', card: 2, column: 'done', reason: 'Jamais.' }],
+  })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /pas été appliqués/)
+  assert.deepEqual(h.board().awaiting, before.awaiting)
+})
+
 test('outils de cartes portés : le même catalogue que l ancien serveur, portée par portée', async (t) => {
   const h = await harness(t)
   const cardTools = (tools: ListedTool[]) => tools.filter((tool) => OFFERED.has(tool.name)).sort((a, b) => a.name.localeCompare(b.name))

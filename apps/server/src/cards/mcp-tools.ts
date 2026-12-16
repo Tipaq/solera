@@ -453,20 +453,23 @@ export const writeCardsTool = defineTool({
     if (changes.length > MAX_CARD_CHANGES) {
       return toolText(`Trop de changements à la fois (${changes.length}, ${MAX_CARD_CHANGES} au plus).`, true)
     }
-    // Les lignes `update` se jugent ensemble : une seule demande de clic les couvre, et
-    // « deux fois la même carte » se voit sur toute la liste.
-    const updates = changes.filter((change): change is Extract<WriteItem, { type: 'update' }> => change.type === 'update')
+    // Des lignes `update` qui se suivent se jugent ensemble : une seule demande de clic les
+    // couvre, et « deux fois la même carte » se voit sur la série. Une autre ligne entre
+    // deux `update` les sépare : l'ordre de la liste est tenu.
     const lines: string[] = []
     let failed = false
-    let updated = false
+    let batchEnd = -1
     for (const [index, change] of changes.entries()) {
+      if (index < batchEnd) continue
       const label = `${index + 1}. ${change.type}`
       const { type, ...args } = change
       let result: McpToolResult
       if (type === 'update') {
-        if (updated) continue
-        updated = true
-        result = await applyUpdates(updates.map(({ type: _, ...rest }) => rest), ctx)
+        let end = index
+        while (changes[end + 1]?.type === 'update') end++
+        batchEnd = end + 1
+        const batch = changes.slice(index, batchEnd) as Extract<WriteItem, { type: 'update' }>[]
+        result = await applyUpdates(batch.map(({ type: _, ...rest }) => rest), ctx)
       } else if (type === 'create') result = await createCardTool.handler(args as never, ctx)
       else if (type === 'note') result = await addCardNoteTool.handler(args as never, ctx)
       else if (type === 'relate') result = await relateCardsTool.handler(args as never, ctx)
@@ -477,7 +480,7 @@ export const writeCardsTool = defineTool({
       lines.push(`${label} : ${resultText(result)}`)
       if (result.isError) {
         failed = true
-        if (index < changes.length - 1) lines.push('Les changements suivants n’ont pas été appliqués.')
+        if ((type === 'update' ? batchEnd : index + 1) < changes.length) lines.push('Les changements suivants n’ont pas été appliqués.')
         break
       }
     }

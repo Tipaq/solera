@@ -238,6 +238,22 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   })
   assert.ok(!managed.isError, managed.text)
   assert.match(managed.text, /1\. list : .*\n2\. command : .*proposée.*\n3\. agent : .*Audit/s)
+  // `list` rend les commandes et les tâches planifiées, avec leur identifiant (#790).
+  const listed = await author.served.call('manage_actions', { changes: [{ type: 'list' }] })
+  assert.match(listed.text, /Lint.*\n.*\n- « Audit » \(tâche planifiée, \w+, id `([^`]+)`\)/s)
+  const auditId = /« Audit » \(tâche planifiée, \w+, id `([^`]+)`\)/.exec(listed.text)![1]!
+  // Avec `id`, `agent` modifie la tâche au lieu d'en créer une seconde.
+  const edited = await author.served.call('manage_actions', {
+    changes: [{ type: 'agent', id: auditId, prompt: 'Audite aussi les devDependencies.', enabled: false }],
+  })
+  assert.ok(!edited.isError, edited.text)
+  assert.match(edited.text, /Audit.*modifiée/)
+  const after = await author.served.call('manage_actions', { changes: [{ type: 'list' }] })
+  assert.equal((after.text.match(/« Audit »/g) ?? []).length, 1)
+  assert.match(after.text, /en pause\n  Audite aussi les devDependencies/)
+  const unknown = await author.served.call('manage_actions', { changes: [{ type: 'agent', id: 'fantome', prompt: 'x' }] })
+  assert.ok(unknown.isError)
+  assert.match(unknown.text, /Aucune tâche planifiée `fantome`/)
   const refused = await author.served.call('manage_actions', {
     changes: [
       { type: 'agent', name: 'Court', prompt: 'x', every_minutes: 1 },
