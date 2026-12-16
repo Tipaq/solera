@@ -406,6 +406,38 @@ test('schedule_task creates a task from a session, within the agent guard rails'
   assert.equal(db.select().from(actions).all().length, 1)
 })
 
+test('manage_actions lists scheduled tasks and modifies one by id instead of duplicating it', async (t) => {
+  const { db, dbPath, sessions, registry, config } = await harness(t)
+  db.insert(conversations).values({
+    id: 'parent', projectId: 'project', userId: 'owner', title: 'Session', agent: 'claude', config: '{}', status: 'running',
+    createdAt: 1, updatedAt: Date.now(),
+  }).run()
+  const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
+  const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
+  const client = mcpClient(app, tokens.issue('parent', sessionScope({ conversationId: 'parent', projectId: 'project' })))
+  const manage = (change: object) => client.call('manage_actions', { changes: [change] })
+
+  const created = await manage({ type: 'agent', name: 'Veille', prompt: 'Sonde.', cron: '0 9 * * 1' })
+  assert.equal(created.isError, undefined, created.content[0]?.text)
+  const row = db.select().from(actions).get()!
+
+  const listed = await manage({ type: 'list' })
+  assert.match(listed.content[0]!.text, new RegExp(`« Veille » \\(tâche planifiée.*${row.id}`))
+
+  const changed = await manage({ type: 'agent', id: row.id, name: 'Veille hebdo', every_minutes: 60 })
+  assert.equal(changed.isError, undefined, changed.content[0]?.text)
+  assert.match(changed.content[0]!.text, /modifiée/)
+  const after = db.select().from(actions).all()
+  assert.equal(after.length, 1)
+  assert.equal(after[0]!.label, 'Veille hebdo')
+  assert.deepEqual(JSON.parse(after[0]!.cadence!), { kind: 'interval', minutes: 60 })
+  assert.equal(after[0]!.prompt, 'Sonde.')
+
+  assert.equal((await manage({ type: 'agent', id: 'fantome', name: 'x' })).isError, true)
+  assert.equal((await manage({ type: 'agent', name: 'Sans consigne' })).isError, true)
+  assert.equal(db.select().from(actions).all().length, 1)
+})
+
 test('runCheck turns the exit code into a verdict and keeps the output', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'solera-check-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

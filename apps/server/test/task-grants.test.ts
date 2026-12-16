@@ -49,6 +49,9 @@ test('un accord est étroit : la commande, le chemin ou l’URL exacte, jamais t
   assert.deepEqual(taskGrantFor('WebFetch', { url: 'https://example.com' }), { toolName: 'WebFetch', match: 'https://example.com' })
   // Un outil MCP de Solera en lecture seule s'accorde en entier, sous ses deux noms.
   assert.deepEqual(taskGrantFor('mcp__solera__read_card', { number: 3 }), { toolName: 'mcp__solera__read_card', match: null })
+  // `manage_actions` ne lit que lorsque tous ses changements sont des `list`.
+  assert.deepEqual(taskGrantFor('mcp__solera__manage_actions', { changes: [{ type: 'list' }] }), { toolName: 'mcp__solera__manage_actions', match: null })
+  assert.notEqual(taskGrantFor('mcp__solera__manage_actions', { changes: [{ type: 'list' }, { type: 'remove', id: 'a' }] })?.match, null)
   assert.deepEqual(taskGrantFor('solera/list_cards', {}), { toolName: 'solera/list_cards', match: null })
   // Tout autre outil MCP, pour ses arguments exacts seulement : clés triées.
   assert.deepEqual(taskGrantFor('mcp__github__list_prs', { state: 'open', repo: 'x' }), { toolName: 'mcp__github__list_prs', match: '{"repo":"x","state":"open"}' })
