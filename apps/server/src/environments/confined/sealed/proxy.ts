@@ -100,12 +100,26 @@ function readFrames(onMessage: (message: Record<string, unknown>) => void, onBro
   }
 }
 
+/** Combien de requêtes attendent leur corps au plus, et combien de temps. */
+const PENDING_MAX = 256
+const PENDING_TTL_MS = 60_000
+
 export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }: SealedProxyOptions): Promise<SealedProxy> {
   // `toProxy` : ce que le décideur dit au proxy ; `fromProxy` : ce que le proxy lui demande.
   const toProxy = new PassThrough()
   const fromProxy = new PassThrough()
   // Les requêtes dont le corps est attendu, par identifiant.
-  const pending = new Map<number, ProxyRequest>()
+  // Une requête abandonnée avant son corps n'y est jamais reprise : la table se purge de ce
+  // qui a trop attendu et ne dépasse pas PENDING_MAX (la plus ancienne part la première).
+  const pending = new Map<number, { request: ProxyRequest; at: number }>()
+  const remember = (id: number, request: ProxyRequest): void => {
+    const now = Date.now()
+    for (const [key, entry] of pending) {
+      if (now - entry.at > PENDING_TTL_MS || pending.size >= PENDING_MAX) pending.delete(key)
+      else break
+    }
+    pending.set(id, { request, at: now })
+  }
   fromProxy.on(
     'data',
     readFrames((message) => {
@@ -114,7 +128,7 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
         return
       }
       if (message.t === 'body') {
-        const request = pending.get(message.id as number)
+        const request = pending.get(message.id as number)?.request
         if (!request) return
         pending.delete(message.id as number)
         const data = Buffer.from(String(message.data ?? ''), 'base64')
@@ -125,7 +139,7 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
       const request = message as unknown as ProxyRequest
       const verdict = policy.decide(request)
       // Le corps arrive dans une trame à part ; le verdict suit.
-      if (verdict.action === 'need_body') pending.set(message.id as number, request)
+      if (verdict.action === 'need_body') remember(message.id as number, request)
       // Une raison sans caractère de contrôle : srt couperait le lien pour moins.
       toProxy.write(frame({ t: 'verdict', id: message.id, ...verdict }))
     }, () => toProxy.end()),

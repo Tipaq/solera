@@ -275,7 +275,6 @@ const REVIEW_STATE_WORDS: Record<string, string> = {
   reviewing: 'en revue',
   changes: "l'auteur corrige",
   approved: 'revue au vert',
-  escalated: 'une personne tranche',
   closed: 'close',
   to_merge: 'au vert, à fusionner',
   merging: 'en cours de fusion',

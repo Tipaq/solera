@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
+  cardReviews,
   cards,
   conversations,
   projects,
@@ -422,6 +423,37 @@ export class Decisions {
     return pending.length
   }
 
+  /**
+   * Retire, au démarrage, les décisions que le plafond de tours déposait pour une revue.
+   *
+   * Le plafond n'existe plus : la migration 0103 a rendu ces revues à l'auteur (`changes`),
+   * mais sa décision restait ouverte et sa session, qui l'attendait, ne savait rien. La
+   * décision est close et la session prévenue qu'elle reprend la main.
+   */
+  retireReviewDecisions(): number {
+    const ids = this.ctx.db
+      .select({ id: cardReviews.decisionId })
+      .from(cardReviews)
+      .where(isNotNull(cardReviews.decisionId))
+      .all()
+      .map((row) => row.id)
+      .filter((id): id is string => id !== null)
+    if (ids.length === 0) return 0
+    const open = this.ctx.db
+      .select()
+      .from(agentRequests)
+      .where(and(inArray(agentRequests.id, ids), eq(agentRequests.kind, 'request_decision'), isNull(agentRequests.resolvedAt)))
+      .all()
+    for (const row of open) {
+      try {
+        this.close(row, { by: 'withdrawn' }, "Ta demande de décision sur la revue de ta PR a été retirée : il n'y a plus de plafond de tours. La revue t'est rendue : corrige ce qu'elle a relevé, pousse, puis rappelle request_review.")
+      } catch (err) {
+        this.logger?.warn({ err, request: row.id }, 'retrait de décision de revue en échec')
+      }
+    }
+    return open.length
+  }
+
   // --- Les gestes de l'utilisateur ------------------------------------------------
 
   /**
@@ -645,7 +677,7 @@ export class Decisions {
    * relance pas : la session apprend à son prochain tour que la question a été retirée
    * avec son fil, et qu'aucun défaut n'a été appliqué à sa place (#119).
    */
-  private close(row: AgentRequestRow, answer: DecisionAnswer): void {
+  private close(row: AgentRequestRow, answer: DecisionAnswer, withdrawnText?: string): void {
     const now = Date.now()
     // Conditionnel : une réponse et une échéance qui se croisent ne doivent clore qu'une
     // fois, et c'est la première écriture qui gagne.
@@ -694,11 +726,12 @@ export class Decisions {
       tellOutcome(
         this.ctx.db,
         row,
-        [
-          'Ta demande de décision a été retirée : sa session a été archivée, ou a disparu.',
-          `Question : « ${payload.question} »`,
-          "Personne n'y a répondu, et aucun choix par défaut n'a été appliqué à ta place. Ne la redépose pas sans que l'utilisateur le demande.",
-        ].join('\n'),
+        withdrawnText ??
+          [
+            'Ta demande de décision a été retirée : sa session a été archivée, ou a disparu.',
+            `Question : « ${payload.question} »`,
+            "Personne n'y a répondu, et aucun choix par défaut n'a été appliqué à ta place. Ne la redépose pas sans que l'utilisateur le demande.",
+          ].join('\n'),
       )
     } else if (requester && requester.projectId) {
       postSessionMessage(this.ctx.db, {

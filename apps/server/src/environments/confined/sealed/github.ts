@@ -26,6 +26,11 @@ export interface GitHubAccess {
   branches(): readonly string[]
   /** La branche que sa PR doit viser (celle de sa carte parente) ; null si elle choisit. */
   base?(): string | null
+  /**
+   * L'identifiant GraphQL du dépôt du projet (`R_…`), null tant qu'il n'est pas connu :
+   * une PR ne s'ouvre que vers lui, et rien ne s'ouvre sans lui.
+   */
+  repositoryId(): string | null
   /** Le jeton GitHub de son compte, lu à chaque requête. */
   token(): string | undefined
 }
@@ -238,6 +243,9 @@ function decideGraphql(body: Buffer, cut: boolean, access: GitHubAccess): Exclud
     if (!input || typeof input !== 'object' || Array.isArray(input)) return deny('createPullRequest has no input')
     const fields = input as Record<string, unknown>
     if (Object.keys(fields).some((key) => !CREATE_PR_FIELDS.has(key))) return deny('createPullRequest carries a field that is not allowed')
+    const repositoryId = access.repositoryId()
+    if (repositoryId === null) return deny('the repository of this session is not resolved yet: try again')
+    if (fields.repositoryId !== repositoryId) return deny(`a sealed session opens a PR in ${access.repository} only`)
     const head = fields.headRefName
     if (typeof head !== 'string' || !access.branches().includes(head)) {
       return deny('a sealed session opens a PR from its own branch only')
