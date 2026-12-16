@@ -138,6 +138,29 @@ const scopes: Record<string, McpSessionScope> = {
   loose: sessionScope({ projectId: 'project', conversationId: 'loose' }),
 }
 
+test('write_cards : l\'ordre de la liste est tenu, une ligne entre deux update les sépare', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review', reason: 'PR ouverte.' },
+      { type: 'note', body: 'Entre deux.' },
+      { type: 'update', card: 2, column: 'done', reason: 'Fusionnée.' },
+    ],
+  })
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /^2\. note : /m)
+  assert.match(result.text, /^3\. update : /m)
+  // Une note en erreur au milieu : l'update d'après n'est pas appliqué, et le message dit vrai.
+  const before = h.board()
+  const refused = await author.call('write_cards', {
+    changes: [{ type: 'note', body: ' ' }, { type: 'update', card: 2, column: 'done', reason: 'Jamais.' }],
+  })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /pas été appliqués/)
+  assert.deepEqual(h.board().awaiting, before.awaiting)
+})
+
 test('les outils de cartes retirés ne sont ni annoncés ni servis : l\'erreur dit par quoi les remplacer (#792)', async (t) => {
   const h = await harness(t)
   const author = h.served(scopes.author!)
@@ -176,6 +199,22 @@ test('write_cards : une liste typée, une ligne de réponse par changement, les 
   assert.match(refused.text, /pas été appliqués/)
   // Un type inconnu est refusé par le schéma.
   assert.equal((await author.call('write_cards', { changes: [{ type: 'nope' }] })).isError, true)
+})
+
+test('write_cards : les changements s’appliquent dans l’ordre, un `update` ne passe pas devant une note', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review' },
+      { type: 'note', body: ' ' },
+      { type: 'update', column: 'in_progress' },
+    ],
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /pas été appliqués/)
+  assert.doesNotMatch(result.text, /^3\. update/m)
 })
 
 test('update_cards : un geste sur sa carte et une demande sur une autre, dans le même appel', async (t) => {

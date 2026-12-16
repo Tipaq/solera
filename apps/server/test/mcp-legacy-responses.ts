@@ -1,3 +1,4 @@
+import { manageActionsChange } from './manage-actions-support.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -74,7 +75,7 @@ export function git(cwd: string, ...args: string[]): string {
 // le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
 // testé par `branch-broker.test.ts`.
 // `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
-// `manage_actions` (#771) remplace ces trois outils en mode session ; le mode global garde `schedule_task`.
+// `manage_actions` (#771) remplace ces trois outils en mode session, où ils restent appelables sans être annoncés ; le mode global garde `schedule_task`.
 const ACTIONS_MERGED = new Set(['manage_actions', 'list_actions', 'register_action', 'schedule_task'])
 const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'create_card', 'push_branch', 'open_pr'])
 
@@ -328,20 +329,11 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
  */
 const withoutState = (text: string) => text.replace(/^État : [\s\S]*?\n\n(?=[^\n]* \| session:)/, '')
 
-/**
- * L'appel du côté servi. `register_action`, `list_actions` et `schedule_task` n'y sont plus
- * des outils (#786) : leur geste passe par `manage_actions`, dont le texte perd son préfixe
- * de numérotation pour rester comparable à celui de l'ancien serveur.
- */
-const ACTION_GESTURES: Record<string, (args: Record<string, unknown>) => object> = {
-  list_actions: () => ({ type: 'list' }),
-  register_action: ({ remove, ...fields }) => (remove === true ? { type: 'remove', ...fields } : { type: 'command', ...fields }),
-  schedule_task: (args) => ({ type: 'agent', ...args }),
-}
+/** L'appel du côté servi : `register_action`, `list_actions` et `schedule_task` n'y sont plus des outils (#792), leur geste passe par `manage_actions`. */
 async function servedCall(side: Side, name: string, args: object) {
-  const gesture = ACTION_GESTURES[name]
-  if (!gesture) return side.served.call(name, args)
-  const result = await side.served.call('manage_actions', { changes: [gesture(args as Record<string, unknown>)] })
+  const change = manageActionsChange(name, args)
+  if (!change) return side.served.call(name, args)
+  const result = await side.served.call('manage_actions', { changes: [change] })
   return { ...result, text: result.text.replace(/^1\. [a-z]+ : /, '') }
 }
 
