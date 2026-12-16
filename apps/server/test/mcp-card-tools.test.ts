@@ -289,6 +289,22 @@ test('write_cards : une liste typée, une ligne de réponse par changement, les 
   assert.equal((await author.call('write_cards', { changes: [{ type: 'nope' }] })).isError, true)
 })
 
+test('write_cards : les changements s’appliquent dans l’ordre, un `update` ne passe pas devant une note', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review' },
+      { type: 'note', body: ' ' },
+      { type: 'update', column: 'in_progress' },
+    ],
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /pas été appliqués/)
+  assert.doesNotMatch(result.text, /^3\. update/m)
+})
+
 test('outils de cartes portés : les mêmes réponses et les mêmes écritures que par agent_requests', async (t) => {
   const h = await harness(t)
   for (const [index, { call: [legacyName, legacyArgs, scope], result, board }] of legacy.steps.entries()) {

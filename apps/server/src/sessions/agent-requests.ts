@@ -115,7 +115,7 @@ import {
 import { assertUsableWorkspace, insertProject } from '../projects/create.js'
 import { defaultBase } from '../worktrees/assess.js'
 import type { WorktreeStatusService } from '../worktrees/status-service.js'
-import { createScheduledTask } from '../scheduler/tasks.js'
+import { createScheduledTask, findAgentAction, updateScheduledTask } from '../scheduler/tasks.js'
 import { readUserSettings } from '../settings/user-settings.js'
 import { createWorktree } from '../worktrees/create.js'
 import { resolveConversationCwd } from '../workspace.js'
@@ -1250,6 +1250,8 @@ export class AgentRequests {
       )
     }
 
+    if (payload.id !== undefined) return this.updateAgentTask(requester, project, payload)
+
     const name = typeof payload.name === 'string' ? payload.name.trim() : ''
     if (!name) throw new Refusal('Le paramètre `name` est requis : le nom court de la tâche.')
     if (name.length > MAX_SCHEDULE_NAME_CHARS) {
@@ -1370,6 +1372,100 @@ export class AgentRequests {
       "L'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
     ]
     return lines.filter(Boolean).join('\n')
+  }
+
+  /**
+   * Modifie une tâche planifiée du projet (`id`), les champs donnés seulement. Le même
+   * garde-fou qu'une création, et un script de vérification changé attend la relecture
+   * de l'utilisateur.
+   */
+  private async updateAgentTask(
+    requester: Requester,
+    project: ProjectRow,
+    payload: Record<string, unknown>,
+  ): Promise<string> {
+    const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+    const task = id ? findAgentAction(this.ctx.db, id) : undefined
+    if (!task || task.projectId !== project.id) {
+      throw new Refusal('Tâche planifiée introuvable dans ce projet : manage_actions (type `list`) donne les identifiants.')
+    }
+    const patch: Parameters<typeof updateScheduledTask>[2] = {}
+    if (payload.name !== undefined) {
+      const name = typeof payload.name === 'string' ? payload.name.trim() : ''
+      if (!name || name.length > MAX_SCHEDULE_NAME_CHARS) {
+        throw new Refusal(`\`name\` : un nom court, ${MAX_SCHEDULE_NAME_CHARS} caractères au plus.`)
+      }
+      patch.name = name
+    }
+    if (payload.prompt !== undefined) {
+      const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : ''
+      if (!prompt || prompt.length > MAX_SCHEDULE_PROMPT_CHARS) {
+        throw new Refusal(`\`prompt\` : la consigne rejouée à chaque tir, ${MAX_SCHEDULE_PROMPT_CHARS} caractères au plus.`)
+      }
+      patch.prompt = prompt
+    }
+    if (['every_minutes', 'cron', 'at'].some((key) => payload[key] !== undefined)) patch.cadence = parseAgentCadence(payload)
+    if (payload.on_demand !== undefined) {
+      if (typeof payload.on_demand !== 'boolean') throw new Refusal('`on_demand` vaut `true` ou `false`.')
+      patch.onDemand = payload.on_demand
+    }
+    if (payload.worktree_mode !== undefined) {
+      const mode = scheduleWorktreeModeSchema.safeParse(payload.worktree_mode)
+      if (!mode.success) throw new Refusal('`worktree_mode` vaut `root` (à la racine du projet) ou `new` (un worktree neuf par tir).')
+      patch.worktreeMode = mode.data
+    }
+    if (payload.overlap !== undefined) {
+      if (payload.overlap !== 'skip' && payload.overlap !== 'wait') {
+        throw new Refusal('`overlap` vaut `skip` (sauter le tir) ou `wait` (attendre la fin du précédent).')
+      }
+      patch.overlapPolicy = payload.overlap
+    }
+    if (payload.max_duration_minutes !== undefined) {
+      const minutes = payload.max_duration_minutes
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < MIN_SCHEDULE_DURATION_MINUTES || minutes > MAX_SCHEDULE_DURATION_MINUTES) {
+        throw new Refusal(`\`max_duration_minutes\` est un entier entre ${MIN_SCHEDULE_DURATION_MINUTES} et ${MAX_SCHEDULE_DURATION_MINUTES}.`)
+      }
+      patch.maxDurationMinutes = minutes
+    }
+    if (payload.reply_timeout_minutes !== undefined) {
+      const minutes = payload.reply_timeout_minutes
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < MIN_REPLY_TIMEOUT_MINUTES || minutes > MAX_REPLY_TIMEOUT_MINUTES) {
+        throw new Refusal(`\`reply_timeout_minutes\` est un entier entre ${MIN_REPLY_TIMEOUT_MINUTES} et ${MAX_REPLY_TIMEOUT_MINUTES}.`)
+      }
+      patch.replyTimeoutMinutes = minutes
+    }
+    if (payload.check_script !== undefined) {
+      const script = checkScriptSchema.safeParse(payload.check_script)
+      if (!script.success) throw new Refusal(`\`check_script\` est le texte du script, ${MAX_CHECK_SCRIPT_CHARS} caractères au plus.`)
+      patch.checkScript = script.data
+    }
+    if (payload.check_timeout_seconds !== undefined) {
+      const timeout = checkTimeoutSchema.safeParse(payload.check_timeout_seconds)
+      if (!timeout.success) {
+        throw new Refusal(`\`check_timeout_seconds\` est un entier entre ${MIN_CHECK_TIMEOUT_SECONDS} et ${MAX_CHECK_TIMEOUT_SECONDS}.`)
+      }
+      patch.checkTimeoutSeconds = timeout.data
+    }
+    if (payload.agent !== undefined || payload.model !== undefined || payload.effort !== undefined) {
+      const agent = this.parseAgent(payload.agent, task.agent)
+      patch.agent = agent
+      patch.config = await this.launchConfig(agent, project, task.userId, payload)
+    }
+    if (Object.keys(patch).length === 0) throw new Refusal('Rien à modifier : donne au moins un champ avec `id`.')
+    let updated
+    try {
+      updated = updateScheduledTask(this.ctx.db, task, patch, requester.id || null)
+    } catch (err) {
+      throw new Refusal(`Tâche non modifiée : ${err instanceof Error ? err.message : String(err)}`)
+    }
+    return [
+      `Tâche planifiée « ${updated.label} » modifiée, id ${updated.id}.`,
+      patch.checkScript
+        ? "Le script de vérification changé attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés."
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
 
   // --- create_project ------------------------------------------------------------
@@ -1533,13 +1629,9 @@ export class AgentRequests {
         const named = this.ctx.db
           .select()
           .from(projects)
+          .where(and(isNull(projects.archivedAt), sql`lower(${projects.name}) = lower(${destinationId})`))
           .all()
-          .filter(
-            (row) =>
-              row.archivedAt === null &&
-              row.name.toLowerCase() === destinationId.toLowerCase() &&
-              canSeeProject(row, target.userId),
-          )
+          .filter((row) => canSeeProject(row, target.userId))
         ambiguous = named.length > 1 ? named.map((row) => row.id) : []
         return named.length === 1 ? named[0] : undefined
       })()
