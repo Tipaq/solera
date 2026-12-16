@@ -413,7 +413,7 @@ export function ActionEditor({
                 <CheckSection
                   projectId={here ?? ''}
                   target={state.target}
-                  taskId={from?.source.kind === 'task' ? from.source.task.id : undefined}
+                  taskId={from?.source.type === 'agent' ? from.source.id : undefined}
                   script={state.checkScript}
                   timeout={state.checkTimeout}
                   onScriptChange={(checkScript) => set({ checkScript, checkEdited: true })}

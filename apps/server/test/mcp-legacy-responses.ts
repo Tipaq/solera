@@ -99,7 +99,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'read_conversation', 'create_worktree', 'manage_actions', 'request_review'])
+const REWORDED = new Set([...Object.values(MERGED), 'run_action', 'list_components', 'read_card', 'list_cards', 'start_session', 'read_conversation', 'create_worktree', 'manage_actions', 'request_review'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
@@ -107,6 +107,10 @@ const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_car
  * serveur avant de comparer.
  */
 const REWORDED_TEXT: [RegExp, string][] = [
+  // #786 : les anciens outils d'actions ne sont plus annoncés, les textes renvoient à `manage_actions`.
+  [/register_action en crée une/g, 'manage_actions (type `command`) en crée une'],
+  [/list_actions donne les identifiants/g, '`manage_actions` (type `list`) donne les identifiants'],
+  [/\(voir list_actions\)/g, '(voir manage_actions, type `list`)'],
   [/<- celle de cette conversation/g, '<- celle de cette session'],
   [/\[cette conversation, /g, '[cette session, '],
   [/(Enfants \(la colonne de cette carte se déduit de la leur\) :\n- #1 \[en cours\] Carte 1)\n/g, '$1, 3 session(s)\n'],
@@ -324,9 +328,26 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
  */
 const withoutState = (text: string) => text.replace(/^État : [\s\S]*?\n\n(?=[^\n]* \| session:)/, '')
 
+/**
+ * L'appel du côté servi. `register_action`, `list_actions` et `schedule_task` n'y sont plus
+ * des outils (#786) : leur geste passe par `manage_actions`, dont le texte perd son préfixe
+ * de numérotation pour rester comparable à celui de l'ancien serveur.
+ */
+const ACTION_GESTURES: Record<string, (args: Record<string, unknown>) => object> = {
+  list_actions: () => ({ type: 'list' }),
+  register_action: ({ remove, ...fields }) => (remove === true ? { type: 'remove', ...fields } : { type: 'command', ...fields }),
+  schedule_task: (args) => ({ type: 'agent', ...args }),
+}
+async function servedCall(side: Side, name: string, args: object) {
+  const gesture = ACTION_GESTURES[name]
+  if (!gesture) return side.served.call(name, args)
+  const result = await side.served.call('manage_actions', { changes: [gesture(args as Record<string, unknown>)] })
+  return { ...result, text: result.text.replace(/^1\. [a-z]+ : /, '') }
+}
+
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)
-  const served = await side.served.call(name, args)
+  const served = await servedCall(side, name, args)
   if (name === 'read_conversation' && !served.isError && !legacy.text.startsWith('État : ')) {
     assert.match(served.text, /^(Toujours au travail.*\n)?État : /, 'read_conversation pose l\'état en tête')
     served.text = withoutState(served.text)
@@ -359,7 +380,7 @@ export function reviewer(db: Db) {
  * vérifie telle quelle, texte masqué comme pour `sameCall`.
  */
 export async function directCall(side: Side, name: string, args: object, expected: { isError?: boolean; text: string | RegExp }) {
-  const served = await side.served.call(name, args)
+  const served = await servedCall(side, name, args)
   const text = normalized(served.text, side.dir)
   assert.equal(served.isError, expected.isError ?? false, `${name} ${JSON.stringify(args)} : ${served.text}`)
   if (typeof expected.text === 'string') assert.equal(text, expected.text, `${name} ${JSON.stringify(args)}`)

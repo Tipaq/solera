@@ -2,6 +2,7 @@ import {
   actionRunStatusOf,
   resolveActionUrl,
   type ActionRunDetailDto,
+  type ActionDto,
   type ActionRunDto,
   type AgentKind,
   type CreateProjectActionBody,
@@ -62,7 +63,7 @@ export interface AutomationSchedule {
 }
 
 export interface Automation {
-  /** `a-<id>` pour une action, `t-<id>` pour une tâche : les deux tables ont leurs ids. */
+  /** L'id de l'action, commande ou tâche d'agent : une seule table. */
   id: string
   projectId: string | null
   label: string
@@ -83,32 +84,26 @@ export interface Automation {
   review: Review | null
   /** Échecs d'affilée en tête des passages jugés. */
   failStreak: number
-  source: { kind: 'action'; action: ProjectActionDto } | { kind: 'task'; task: ScheduledTaskDto }
+  /** L'action telle que `/api/actions` la rend ; `type` dit si c'est une commande ou une tâche d'agent. */
+  source: ActionDto
 }
 
-/* ------------------------------------------------------------------ lecture des deux tables */
-
-/** Une action, avec ce qu'AC-03 lui ajoute : une cadence, « à la demande ». */
-export type ActionInput = ProjectActionDto & {
-  schedule?: AutomationSchedule | null
-  onDemand?: boolean
-}
-
-/** Une tâche, avec ce qu'AC-04 lui ajoute : une cadence facultative, « à la demande ». */
-export type TaskInput = Omit<ScheduledTaskDto, 'cadence'> & { cadence: ScheduleCadence | null; onDemand?: boolean }
+/* ------------------------------------------------------------------ lecture des actions */
 
 /** Les `ActiveState` de systemd d'un service en marche. */
 export const SERVICE_RUNNING = ['active', 'activating', 'reloading']
 
-/** L'identifiant d'une action dans l'onglet Actions : les deux tables ont leurs ids. */
-export const actionAutomationId = (actionId: string): string => `a-${actionId}`
-
 /**
- * `detailed` : les passages avec leur extrait (`useActionRuns`), pour le détail d'une
- * action. La liste des actions ne les porte pas : sans eux, l'extrait vaut null.
+ * Une action de `/api/actions`, commande ou tâche d'agent, dans le format commun.
+ *
+ * `detailed` : les passages d'une commande avec leur extrait (`useActionRuns`), pour le
+ * détail d'une action. La liste des actions ne les porte pas : sans eux, l'extrait vaut null.
  */
-export function fromAction(input: ProjectActionDto, detailed?: readonly ActionRunDetailDto[]): Automation {
-  const action = input as ActionInput
+export function automationOf(action: ActionDto, detailed?: readonly ActionRunDetailDto[]): Automation {
+  return action.type === 'command' ? fromCommand(action, detailed) : fromAgent(action)
+}
+
+function fromCommand(action: ProjectActionDto, detailed?: readonly ActionRunDetailDto[]): Automation {
   const { service, lastRun } = action
   const listed: readonly (ActionRunDto & { excerpt?: string | null })[] = detailed ?? action.runs
   // Une action lancée avant que le serveur garde ses passages n'a que son dernier lancement.
@@ -146,7 +141,7 @@ export function fromAction(input: ProjectActionDto, detailed?: readonly ActionRu
 
   const streak = failStreakOf(runs)
   return {
-    id: actionAutomationId(action.id),
+    id: action.id,
     projectId: action.projectId,
     label: action.label,
     description: action.description,
@@ -154,7 +149,7 @@ export function fromAction(input: ProjectActionDto, detailed?: readonly ActionRu
     commandKind: action.kind,
     command: action.command,
     subdir: action.subdir,
-    onDemand: action.onDemand ?? true,
+    onDemand: action.onDemand,
     schedule: action.schedule?.stopCadence
       ? { ...action.schedule, serviceWindow: { stopCadence: action.schedule.stopCadence } }
       : (action.schedule ?? null),
@@ -165,12 +160,11 @@ export function fromAction(input: ProjectActionDto, detailed?: readonly ActionRu
         ? { kind: 'proposed', conversationId: action.agentConversationId, title: action.agentConversationTitle }
         : null,
     failStreak: service?.state === 'failed' ? Math.max(1, streak) : streak,
-    source: { kind: 'action', action: input },
+    source: action,
   }
 }
 
-export function fromTask(input: ScheduledTaskDto): Automation {
-  const task = input as TaskInput
+function fromAgent(task: ScheduledTaskDto): Automation {
   const running = task.runs.find((run) => run.status === 'running' || run.status === 'checking')
   const runs: UnifiedRun[] = task.runs.map((run) => ({
     id: run.id,
@@ -181,16 +175,14 @@ export function fromTask(input: ScheduledTaskDto): Automation {
     error: run.error,
   }))
   return {
-    id: `t-${task.id}`,
+    id: task.id,
     projectId: task.projectId,
     label: task.name,
     description: null,
     what: 'agent',
     agent: task.agent,
     prompt: task.prompt,
-    // « Lancer maintenant » existe pour toute tâche : elle est à la demande tant que le
-    // serveur ne dit pas le contraire.
-    onDemand: task.onDemand ?? true,
+    onDemand: task.onDemand,
     schedule: task.cadence ? { cadence: task.cadence, enabled: task.enabled, nextRunAt: task.nextRunAt } : null,
     runs,
     live: running
@@ -198,7 +190,7 @@ export function fromTask(input: ScheduledTaskDto): Automation {
       : null,
     review: task.check && !task.check.approved ? { kind: 'checkScript' } : null,
     failStreak: failStreakOf(runs),
-    source: { kind: 'task', task: input },
+    source: task,
   }
 }
 
@@ -208,20 +200,17 @@ export function fromTask(input: ScheduledTaskDto): Automation {
  */
 export function scheduleTargetOf(item: Automation): ScheduleTarget {
   if (item.projectId) return { scope: 'project', projectId: item.projectId }
-  const scope = item.source.kind === 'task' ? item.source.task.scope : 'none'
+  const scope = item.source.type === 'agent' ? item.source.scope : 'none'
   return scope === 'vault' || scope === 'instance' ? { scope } : { scope: 'none' }
 }
 
 export type AutomationScope = { projectId: string } | { all: true }
 
-/** Les actions et les tâches d'un projet, ou de toute l'instance, en un seul format. */
-export function automationsOf(
-  actions: readonly ProjectActionDto[],
-  tasks: readonly ScheduledTaskDto[],
-  scope: AutomationScope,
-): Automation[] {
-  const mine = <T extends { projectId: string | null }>(entry: T) => 'all' in scope || entry.projectId === scope.projectId
-  return [...actions.filter(mine).map((action) => fromAction(action)), ...tasks.filter(mine).map(fromTask)]
+/** Les actions d'un projet, ou de toute l'instance, en un seul format. */
+export function automationsOf(actions: readonly ActionDto[], scope: AutomationScope): Automation[] {
+  return actions
+    .filter((action) => 'all' in scope || action.projectId === scope.projectId)
+    .map((action) => automationOf(action))
 }
 
 /* ------------------------------------------------------------------ verdicts */
@@ -333,9 +322,9 @@ const lastFinished = (item: Automation): UnifiedRun | undefined => item.runs.fin
 export const isService = (item: Automation): boolean => item.what === 'command' && item.commandKind === 'service'
 
 /** L'action de projet derrière une commande ; null pour une tâche d'agent. */
-export const actionOf = (item: Automation): ProjectActionDto | null => (item.source.kind === 'action' ? item.source.action : null)
+export const actionOf = (item: Automation): ProjectActionDto | null => (item.source.type === 'command' ? item.source : null)
 const serviceFailed = (item: Automation) =>
-  item.source.kind === 'action' && item.source.action.service?.state === 'failed'
+  item.source.type === 'command' && item.source.service?.state === 'failed'
 
 /** « :5173 :5174 · depuis 2 h » : ce qu'on sait d'un service qui tourne. */
 function serviceFacts(live: Extract<Live, { kind: 'service' }>, now: number, t: Translate): string[] {
@@ -551,8 +540,8 @@ export type AutomationDraft =
   | { what: 'agent'; body: ScheduleInput }
 
 export function draftOf(item: Automation): AutomationDraft {
-  if (item.source.kind === 'action') {
-    const { label, description, kind, command, subdir, url, placement, pinnedBranch, onDemand, schedule } = item.source.action
+  if (item.source.type === 'command') {
+    const { label, description, kind, command, subdir, url, placement, pinnedBranch, onDemand, schedule } = item.source
     return {
       what: 'command',
       body: {
@@ -577,7 +566,7 @@ export function draftOf(item: Automation): AutomationDraft {
       },
     }
   }
-  const { task } = item.source
+  const task = item.source
   return {
     what: 'agent',
     body: {

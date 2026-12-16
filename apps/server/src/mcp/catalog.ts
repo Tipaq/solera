@@ -12,7 +12,7 @@ import { INSTRUCTIONS_GLOBAL_TOOLS, INSTRUCTIONS_TOOLS } from '../instructions/m
 import { MEMORY_GLOBAL_TOOLS, MEMORY_TOOLS } from '../memory/mcp-tools.js'
 import { listProjectsTool, setProjectImageTool } from '../projects/mcp-tools.js'
 import { REVIEW_TOOLS } from '../reviews/mcp-tools.js'
-import { scheduleTaskGlobalTool, scheduleTaskTool } from '../scheduler/mcp-tools.js'
+import { scheduleTaskGlobalTool } from '../scheduler/mcp-tools.js'
 import {
   interruptSessionTool,
   listModelsGlobalTool,
@@ -59,7 +59,6 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...FILING_TOOLS,
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
-  asLegacy(scheduleTaskTool),
   ...CARD_TOOLS,
   setProjectImageTool,
   shareArtifactTool,

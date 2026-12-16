@@ -12,7 +12,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Ce que la barre de l'onglet Actions ajoute à la barre commune : la méta « ● N en marche · ● N à relire », qui filtre sur ce qu'elle compte, et « + Action ▾ », la nature d'abord ou planifier une action existante.",
+          "Ce que la barre de l'onglet Actions ajoute à la barre commune : la méta « ● N en marche · ● N à relire », qui filtre sur ce qu'elle compte, et « + Action ▾ », la nature d'abord.",
       },
     },
   },

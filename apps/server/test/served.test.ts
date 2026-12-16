@@ -16,10 +16,10 @@ const service = (
   { running = true, placement = 'follow' as ActionPlacement, cwd = null as string | null, href = null as string | null } = {},
 ) =>
   ({
-    id: `a-${id}`,
+    id,
     label: `Service ${id}`,
     live: running ? { kind: 'service', ports, since: null, href } : null,
-    source: { kind: 'action', action: { id, placement, service: { unit: 'u', state: running ? 'active' : 'inactive', cwd, ports, startedAt: null, served: version } } },
+    source: { type: 'command', id, placement, service: { unit: 'u', state: running ? 'active' : 'inactive', cwd, ports, startedAt: null, served: version } },
   }) as unknown as Automation
 const tree = (key: string, over: Partial<ServedTree> = {}): ServedTree => ({
   key, root: false, id: null, path: key, name: key, branch: null, state: 'unmerged', ahead: 0, behind: 0, uncommitted: 0, ...over,
@@ -42,7 +42,7 @@ test("ce qu'il sert : l'état git lu par le serveur, l'arbre reconnu, par action
     ],
     trees,
   )
-  const dev = index.byAutomation.get('a-dev')
+  const dev = index.byAutomation.get('dev')
   assert.ok(dev)
   assert.equal(dev.tree?.key, '/w/a')
   assert.deepEqual(
@@ -51,15 +51,15 @@ test("ce qu'il sert : l'état git lu par le serveur, l'arbre reconnu, par action
   )
   // Ce que le serveur a lu dans le dossier servi l'emporte sur l'état de l'arbre.
   assert.deepEqual({ ahead: dev.ahead, behind: dev.behind, uncommitted: dev.uncommitted }, { ahead: 3, behind: 2, uncommitted: 1 })
-  assert.deepEqual(index.byTree.get('/w/a')?.map((entry) => entry.automationId), ['a-dev'])
+  assert.deepEqual(index.byTree.get('/w/a')?.map((entry) => entry.automationId), ['dev'])
   // Hors du projet : servi quand même, sans arbre.
-  assert.equal(index.byAutomation.get('a-away')?.tree, null)
-  assert.equal(index.byAutomation.has('a-off'), false)
+  assert.equal(index.byAutomation.get('away')?.tree, null)
+  assert.equal(index.byAutomation.has('off'), false)
 })
 
 test("sans mesure du serveur, l'avance, le retard et les non commités sont ceux de l'arbre", () => {
   const index = servedIndex([service('dev', [], served({ worktreeId: 'a', branch: 'feat/a' }))], trees)
-  const dev = index.byAutomation.get('a-dev')!
+  const dev = index.byAutomation.get('dev')!
   assert.deepEqual({ ahead: dev.ahead, behind: dev.behind, uncommitted: dev.uncommitted }, { ahead: 4, behind: 1, uncommitted: 7 })
 })
 
@@ -72,9 +72,9 @@ test('seul un service qui suit son lancement se bascule', () => {
     ],
     trees,
   )
-  assert.equal(index.byAutomation.get('a-follow')?.switchable, true)
-  assert.equal(index.byAutomation.get('a-root')?.switchable, false)
-  assert.equal(index.byAutomation.get('a-branch')?.switchable, false)
+  assert.equal(index.byAutomation.get('follow')?.switchable, true)
+  assert.equal(index.byAutomation.get('root')?.switchable, false)
+  assert.equal(index.byAutomation.get('branch')?.switchable, false)
 })
 
 test("basculer sur : les autres arbres que Solera sait viser, ni disparus ni fusionnés, huit au plus", () => {
@@ -85,7 +85,7 @@ test("basculer sur : les autres arbres que Solera sait viser, ni disparus ni fus
     ...Array.from({ length: 10 }, (_, i) => tree(`/w/t${i}`, { id: `t${i}`, branch: `feat/t${i}` })),
   ]
   const index = servedIndex([service('dev', [], served({ worktreeId: 'a' }))], many)
-  const targets = switchTargets(many, index.byAutomation.get('a-dev')!)
+  const targets = switchTargets(many, index.byAutomation.get('dev')!)
   // La racine d'abord, puis les worktrees ; ni l'arbre servi, ni celui créé au shell
   // (le lancement ne vise qu'un worktree de Solera ou la racine).
   assert.deepEqual(targets.map((entry) => entry.key), ['root', ...Array.from({ length: 7 }, (_, i) => `/w/t${i}`)])
@@ -126,18 +126,16 @@ test("le nom de ce qui est servi : la racine dit sa branche, une longue branche 
 /** Une action « une instance par worktree » et ses instances, telles que le serveur les donne. */
 const perTree = (id: string, instances: { unit: string; state: string; cwd: string | null; ports: number[]; served: ActionServedVersion | null }[]) =>
   ({
-    id: `a-${id}`,
+    id,
     label: `Service ${id}`,
     live: { kind: 'service', ports: instances[0]?.ports ?? [], since: null, href: null },
     source: {
-      kind: 'action',
-      action: {
-        id,
-        placement: 'per-worktree',
-        url: 'http://h:{port}/',
-        service: { ...instances[0], startedAt: null },
-        instances: instances.map((instance) => ({ ...instance, startedAt: null })),
-      },
+      type: 'command',
+      id,
+      placement: 'per-worktree',
+      url: 'http://h:{port}/',
+      service: { ...instances[0], startedAt: null },
+      instances: instances.map((instance) => ({ ...instance, startedAt: null })),
     },
   }) as unknown as Automation
 

@@ -1,12 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import type { ActionRunDetailDto, ActionSuggestion, ProjectActionDto, ScheduledRunDto, ScheduledTaskDto, WorktreeDto } from '@solera/protocol'
-import { fromAction, fromTask, type Automation, type TaskInput } from '../../lib/automations'
+import type { ActionDto, ActionRunDetailDto, ActionSuggestion, ProjectActionDto, ScheduledRunDto, ScheduledTaskDto, WorktreeDto } from '@solera/protocol'
+import { automationOf, type Automation } from '../../lib/automations'
 import { queryKeys } from '../../lib/query-keys'
 
 /**
- * Une action par état que les pièces distinguent, lues par le vrai modèle (`fromAction`,
- * `fromTask`) : en marche, arrêtée, réussie, en échec, plusieurs échecs, jamais lancée, à
+ * Une action par état que les pièces distinguent, lues par le vrai modèle (`automationOf`) : en marche, arrêtée, réussie, en échec, plusieurs échecs, jamais lancée, à
  * relire, en cours. Les heures partent de l'ouverture de la story.
  */
 export const PROJECT_ID = 'p-nimbus'
@@ -16,13 +15,13 @@ const HOUR = 60 * MIN
 
 function action(id: string, extra: Partial<ProjectActionDto>): Automation {
   const shown = {
-    id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
+    type: 'command' as const, id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
     url: null, placement: 'follow' as const, pinnedBranch: null, status: 'approved' as const, agentConversationId: null, agentConversationTitle: null, createdAt: NOW,
     updatedAt: NOW, service: null, instances: [], lastRun: null, runs: [], onDemand: true, schedule: null, ...extra,
   }
   const { kind, command, subdir, url, schedule } = shown
   const cadence = schedule?.cadence ?? null
-  return fromAction({ approved: shown.status === 'approved' ? { kind, command, subdir, url, cadence } : null, ...shown })
+  return automationOf({ approved: shown.status === 'approved' ? { kind, command, subdir, url, cadence } : null, ...shown })
 }
 
 const cmdRun = (id: string, ago: number, exitCode: number) => ({
@@ -30,10 +29,9 @@ const cmdRun = (id: string, ago: number, exitCode: number) => ({
   status: exitCode === 0 ? ('succeeded' as const) : ('failed' as const), exitCode, startedAt: NOW - ago, finishedAt: NOW - ago + MIN,
 })
 
-function task(id: string, extra: Partial<TaskInput>): Automation {
-  // Une tâche sans cadence (à la demande seulement) est ce qu'AC-04 ajoute au DTO.
-  return fromTask({
-    id, projectId: PROJECT_ID, userId: 'u1', name: id, agent: 'claude', config: {} as ScheduledTaskDto['config'],
+function task(id: string, extra: Partial<ScheduledTaskDto>): Automation {
+  return automationOf({
+    type: 'agent', id, projectId: PROJECT_ID, userId: 'u1', name: id, agent: 'claude', config: {} as ScheduledTaskDto['config'],
     prompt: 'Passe en revue les dépendances et ouvre une carte par mise à jour risquée.',
     cadence: { kind: 'cron', expression: '0 3 * * *' }, executionMode: 'fresh', overlapPolicy: 'skip', confined: null,
     maxDurationMinutes: 30, enabled: true, lastRunAt: null, nextRunAt: NOW + 3 * HOUR, createdAt: NOW, updatedAt: NOW,
@@ -151,18 +149,14 @@ export function SeededRuns({ children }: { children: ReactNode }) {
 }
 
 /**
- * Des actions dans le cache de React Query, telles que leurs deux listes les rendent
- * (`/api/actions`, `/api/schedules`) : ce qui lit `useAutomations` les trouve sans
+ * Des actions dans le cache de React Query, telles que `/api/actions` les rend : ce qui lit `useAutomations` les trouve sans
  * requête. `extra` s'ajoute aux actions — celles d'autres fixtures, que d'autres
  * pièces nomment.
  */
-export function SeededAutomations({ items, extra = [], children }: { items: Automation[]; extra?: ProjectActionDto[]; children: ReactNode }) {
+export function SeededAutomations({ items, extra = [], children }: { items: Automation[]; extra?: ActionDto[]; children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    const actions = items.flatMap((item) => (item.source.kind === 'action' ? [item.source.action] : []))
-    const tasks = items.flatMap((item) => (item.source.kind === 'task' ? [item.source.task] : []))
-    client.setQueryData(queryKeys.actions.all, [...actions, ...extra])
-    client.setQueryData(queryKeys.schedules, tasks)
+    client.setQueryData(queryKeys.actions.all, [...items.map((item) => item.source), ...extra])
     return null
   })
   return <>{children}</>

@@ -25,6 +25,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import {
   SEARCH_MIN_QUERY,
   type ContentMatchDto,
+  type ActionDto,
   type ConversationDto,
   type FuzzyField,
   type PaletteContentGroupDto,
@@ -47,7 +48,6 @@ import { useProjects } from '../lib/projects'
 import { describeTransport, useMcpServers } from '../lib/mcp'
 import { contentScopes, fileFields, rankByFields, usePaletteCatalog, usePaletteContent, usePaletteFiles } from '../lib/palette'
 import { splitExcerpt, useMessageSearch } from '../lib/search'
-import { useSchedules } from '../lib/schedules'
 import { useCurrentUser } from '../lib/session'
 import { openSettings } from '../lib/settings-dialog'
 import { openTab } from '../lib/editor-tabs'
@@ -95,7 +95,6 @@ type FamilyId =
   | 'messages'
   | 'projects'
   | 'cards'
-  | 'schedules'
   | 'settings'
   | 'commands'
   | 'files'
@@ -150,7 +149,6 @@ export function CommandPalette({
   const { data: user } = useCurrentUser()
   const { data: conversations } = useAllConversations()
   const { data: projects } = useProjects()
-  const { data: schedules } = useSchedules()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [expanded, setExpanded] = useState<FamilyId | null>(null)
@@ -302,15 +300,15 @@ export function CommandPalette({
         run: () => go(projectPageHref(projectId, 'sessions')),
       })
     }
-    // Une tâche se planifie dans un projet : sans projet sous les yeux, le geste n'a
+    // Une tâche d'agent se crée dans un projet : sans projet sous les yeux, le geste n'a
     // pas de destination et proposer une page vide serait un cul-de-sac.
     if (projectId) {
       entries.push({
-        key: 'cmd-schedule',
+        key: 'cmd-new-agent-task',
         icon: <CalendarPlus size={14} />,
-        label: t('palette.action.schedule'),
-        // L'onglet Actions s'ouvre sur le choix de ce qu'on planifie.
-        run: () => go(projectPageHref(projectId, 'actions', { [NEW_PARAM]: newActionParam('schedule') })),
+        label: t('palette.action.newAgentTask'),
+        // L'onglet Actions s'ouvre sur l'éditeur d'une tâche d'agent.
+        run: () => go(projectPageHref(projectId, 'actions', { [NEW_PARAM]: newActionParam('agent') })),
       })
     }
     if (projectId && !onProjectPage) {
@@ -500,11 +498,24 @@ export function CommandPalette({
       }))
 
     /**
-     * Les actions de projet, une ligne par geste que leur état permet : un service en
-     * marche s'ouvre, s'arrête et se relance, il ne se « lance » pas une seconde fois.
+     * Les actions, une ligne par geste que leur état permet : un service en marche
+     * s'ouvre, s'arrête et se relance, il ne se « lance » pas une seconde fois. Une tâche
+     * d'agent n'a qu'une ligne, qui ouvre l'onglet Actions de son projet.
      */
-    const projectActionItems = (source: ProjectActionDto[]): Item[] =>
-      source.flatMap((action) => {
+    const actionItems = (source: ActionDto[]): Item[] =>
+      source.flatMap((action): Item[] => {
+        if (action.type === 'agent') {
+          return [
+            {
+              key: `pt-${action.id}`,
+              icon: <CalendarClock size={14} />,
+              label: action.name,
+              // Une tâche sans projet ne se lit que dans l'onglet Actions de la Bibliothèque.
+              meta: action.projectId ? projectNames.get(action.projectId) : t('destination.none'),
+              run: () => go(action.projectId ? projectPageHref(action.projectId, 'actions') : '/bibliotheque/actions'),
+            },
+          ]
+        }
         const project = projectNames.get(action.projectId)
         if (project === undefined) return []
         const view = actionView(action)
@@ -522,8 +533,11 @@ export function CommandPalette({
           run: () => runProjectAction(action, op),
         }))
       })
-    // Une commande qui ne part qu'à sa cadence n'a pas de bouton, ici non plus.
-    const visibleActions = (projectActions ?? []).filter((action) => action.onDemand && projectNames.has(action.projectId))
+    // Une commande qui ne part qu'à sa cadence n'a pas de bouton, ici non plus ; une
+    // tâche d'agent reste trouvable, où qu'elle soit.
+    const visibleActions = (projectActions ?? []).filter((action) =>
+      action.type === 'agent' ? !action.projectId || projectNames.has(action.projectId) : action.onDemand && projectNames.has(action.projectId),
+    )
 
     const projectItems = (source = projects ?? []): Item[] =>
       source.map((project) => ({
@@ -634,7 +648,7 @@ export function CommandPalette({
       const resume = recent.slice(0, 5)
       // Les actions du projet sous les yeux, entre ce qu'on reprend et les gestes :
       // à l'ouverture, la palette est aussi le chemin le plus court vers un bouton.
-      const here = projectActionItems(visibleActions.filter((action) => action.projectId === projectId))
+      const here = actionItems(visibleActions.filter((action) => action.projectId === projectId))
       const rest: Group[] = [
         { id: 'resume', label: t(GROUP_LABELS.resume), items: resume, total: resume.length },
         limit('projectActions', here),
@@ -696,18 +710,6 @@ export function CommandPalette({
         },
       }),
     )
-
-    const scheduleItems: Item[] = rankByFields(schedules ?? [], term, (task) => [
-      sentence(task.name),
-      ...context(task.projectId ? projectNames.get(task.projectId) : undefined),
-    ]).map((task) => ({
-      key: `t-${task.id}`,
-      icon: <CalendarClock size={14} />,
-      label: task.name,
-      // Une tâche sans projet ne se lit que sur la page Planifiées, qui les porte toutes.
-      meta: task.projectId ? projectNames.get(task.projectId) : t('destination.none'),
-      run: () => go(task.projectId ? projectPageHref(task.projectId, 'actions') : '/bibliotheque/actions'),
-    }))
 
     // Un skill global n'a pas de projet ; celui d'un projet qu'on ne voit plus (archivé
     // depuis l'ouverture) est écarté plutôt que montré sans contexte.
@@ -777,16 +779,19 @@ export function CommandPalette({
       limit('cards', cardItems()),
       limit(
         'projectActions',
-        projectActionItems(
+        actionItems(
           // Celles du projet sous les yeux passent devant à pertinence égale.
           rankByFields(
             visibleActions,
             term,
-            (action) => [
-              sentence(action.label),
-              { text: action.command, weight: 0.4, mode: 'strict' },
-              ...context(projectNames.get(action.projectId)),
-            ],
+            (action) =>
+              action.type === 'agent'
+                ? [sentence(action.name), ...context(action.projectId ? projectNames.get(action.projectId) : undefined)]
+                : [
+                    sentence(action.label),
+                    { text: action.command, weight: 0.4, mode: 'strict' },
+                    ...context(projectNames.get(action.projectId)),
+                  ],
             (action) => (action.projectId === projectId ? 0.5 : 0),
           ),
         ),
@@ -795,7 +800,6 @@ export function CommandPalette({
       contentGroup(contentItems()),
       limit('skills', skillItems),
       limit('mcp', mcpItems),
-      limit('schedules', scheduleItems),
       limit('settings', settingsItems),
       limit('commands', byScore(commands, (item) => item.label)),
     ].filter((group) => group.items.length > 0 || group.note !== undefined)
@@ -821,7 +825,6 @@ export function CommandPalette({
     projectNames,
     projects,
     runProjectAction,
-    schedules,
     searching,
     sections,
     t,
@@ -998,7 +1001,6 @@ const GROUP_LABELS: Record<FamilyId, MessageKey> = {
   messages: 'palette.group.messages',
   projects: 'palette.group.projects',
   cards: 'palette.group.cards',
-  schedules: 'palette.group.schedules',
   settings: 'palette.group.settings',
   commands: 'palette.group.commands',
   files: 'palette.group.files',

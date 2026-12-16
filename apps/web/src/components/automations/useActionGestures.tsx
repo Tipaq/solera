@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { ConfirmDialog } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
-import { useRunAction } from '../../lib/actions'
+import { useRunAction, useRunAgentAction } from '../../lib/actions'
 import { detailPanel, type ActionPanel } from '../../lib/action-panel'
 import { actionOf, duplicateDraft, type Automation } from '../../lib/automations'
 import { useAutomationMutations } from '../../lib/automations-query'
 import { useTranslate } from '../../lib/i18n'
-import { useRunSchedule } from '../../lib/schedules'
 import { useServedIndex } from '../../lib/served-query'
 import { switchTargets, unlessElsewhere, type ServedTree } from '../../lib/served'
 import { useTargetName } from './served/ServeMenu'
@@ -57,7 +56,7 @@ export function useActionGestures(projectId: string | null, onPanel: (panel: Act
   const t = useTranslate()
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
-  const runTask = useRunSchedule()
+  const runTask = useRunAgentAction()
   const served = useServedIndex(projectId ?? undefined)
   const nameOf = useTargetName()
   // Là où « Basculer » redémarrerait le service : l'arbre de la conversation, sinon la racine.
@@ -128,9 +127,9 @@ export function useActionGestures(projectId: string | null, onPanel: (panel: Act
     onEdit: (seed) => onPanel({ mode: 'edit', seed, back: null }),
     onLaunch: launch,
     onLaunchUnchecked: (item) => {
-      if (item.source.kind !== 'task') return
+      if (item.source.type !== 'agent') return
       setError(null)
-      runTask.mutate({ id: item.source.task.id, skipCheck: true }, { onError: fail })
+      runTask.mutate({ id: item.id, skipCheck: true }, { onError: fail })
     },
     onToggle: (item, on) => (on ? launch(item) : service(item, 'stop')),
     onService: service,

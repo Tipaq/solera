@@ -1,31 +1,22 @@
 import { useMemo } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ProjectActionDto, ScheduledTaskDto } from '@solera/protocol'
 import {
   useActions,
   useApproveAction,
+  useApproveActionCheck,
   useCreateAction,
+  useCreateScopedAction,
   useDeleteAction,
+  useRejectAction,
   useRunAction,
+  useRunAgentAction,
   useUpdateAction,
 } from './actions'
 import { actionsStatus, type ActionsStatus } from './actions-tab'
-import { api } from './api'
 import { automationsOf, type Automation, type AutomationDraft, type AutomationScope, type UnifiedRun } from './automations'
 import { useAllConversations } from './conversations'
 import { useProjects } from './projects'
-import {
-  useApproveScheduleCheck,
-  useCreateSchedule,
-  useCreateScopedSchedule,
-  useDeleteSchedule,
-  useRunSchedule,
-  useSchedules,
-  useUpdateSchedule,
-  type ScheduleTarget,
-} from './schedules'
+import type { ScheduleTarget } from './schedules'
 import { useAllSessionWorks, useSessionWorks } from './session-works-query'
-import { queryKeys } from './query-keys'
 
 export interface AutomationsData {
   items: Automation[]
@@ -35,23 +26,22 @@ export interface AutomationsData {
 }
 
 /**
- * Les actions et les tâches planifiées d'un projet, ou de toute l'instance, fondues en un
- * seul format (`lib/automations.ts`). Lit les deux listes que l'interface relit déjà.
+ * Les actions d'un projet, commandes et tâches d'agent, ou de toute l'instance, dans le
+ * format commun (`lib/automations.ts`). Lit la liste que l'interface relit déjà.
  */
 export function useAutomations(scope: AutomationScope): AutomationsData {
-  const { data: actions, isPending: actionsPending } = useActions()
-  const { data: tasks, isPending: tasksPending } = useSchedules()
+  const { data: actions, isPending } = useActions()
   const { data: conversations } = useAllConversations()
   const key = 'all' in scope ? null : scope.projectId
 
   return useMemo(() => {
     const costs = new Map((conversations ?? []).map((entry) => [entry.id, entry.costUsd]))
     return {
-      items: automationsOf(actions ?? [], tasks ?? [], key === null ? { all: true } : { projectId: key }),
-      isPending: actionsPending || tasksPending,
+      items: automationsOf(actions ?? [], key === null ? { all: true } : { projectId: key }),
+      isPending,
       costOf: (run) => (run.conversationId ? (costs.get(run.conversationId) ?? null) : null),
     }
-  }, [actions, tasks, conversations, actionsPending, tasksPending, key])
+  }, [actions, conversations, isPending, key])
 }
 
 /**
@@ -86,101 +76,66 @@ export interface LaunchPlace {
 }
 
 /**
- * Les gestes sur une action, quelle que soit sa table : chacun aiguille vers
- * `/api/actions` ou `/api/schedules`. `projectId` sert aux créations ; hors projet, une
- * tâche d'agent se crée dans la portée que `save` reçoit (la page Planifiées, PLF-10).
+ * Les gestes sur une action, commande ou tâche d'agent : tous passent par `/api/actions`,
+ * qui aiguille sur la nature de la ligne. `projectId` sert aux créations ; hors projet,
+ * une tâche d'agent se crée dans la portée que `save` reçoit (PLF-10).
  *
  * La nature d'une action ne change pas à l'enregistrement (Q5) : une commande reste une
  * commande. L'éditeur fige le choix ; « Dupliquer » sert à en changer.
  */
 export function useAutomationMutations(projectId: string | null) {
-  const queryClient = useQueryClient()
   const createAction = useCreateAction(projectId ?? '')
   const updateAction = useUpdateAction()
   const approveAction = useApproveAction()
+  const rejectAction = useRejectAction()
   const deleteAction = useDeleteAction()
   const runAction = useRunAction()
-  const createSchedule = useCreateSchedule(projectId ?? '')
-  const createScoped = useCreateScopedSchedule()
-  const updateSchedule = useUpdateSchedule()
-  const deleteSchedule = useDeleteSchedule()
-  const runSchedule = useRunSchedule()
-  const approveCheck = useApproveScheduleCheck()
-
-  /*
-   * Deux routes que `lib/actions.ts` n'expose pas encore : refuser une proposition
-   * (AC-02) et mettre en pause la cadence d'une commande (AC-03). Tant que le serveur ne
-   * les connaît pas, l'interface ne les propose pas : une commande n'a pas de cadence.
-   */
-  const actionRequest = useMutation({
-    mutationFn: ({ path, body, method }: { path: string; body?: unknown; method: 'post' | 'patch' }) =>
-      method === 'post' ? api.post<ProjectActionDto | undefined>(path, body) : api.patch<ProjectActionDto>(path, body),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all }),
-  })
-
-  /** Le geste qui convient à la table de l'action. */
-  const bySource = <T,>(
-    item: Automation,
-    onAction: (action: ProjectActionDto) => Promise<T>,
-    onTask: (task: ScheduledTaskDto) => Promise<T>,
-  ): Promise<T> => (item.source.kind === 'action' ? onAction(item.source.action) : onTask(item.source.task))
+  const createScoped = useCreateScopedAction()
+  const runAgent = useRunAgentAction()
+  const approveCheck = useApproveActionCheck()
 
   return {
     /**
-     * Crée, ou enregistre `existing` dans sa table. `target` : la portée choisie hors d'un
+     * Crée, ou enregistre `existing`. `target` : la portée choisie hors d'un
      * projet ; une tâche d'agent s'y crée, une commande reste dans son projet.
      */
     save: async (draft: AutomationDraft, existing?: Automation, target?: ScheduleTarget | null): Promise<void> => {
       // Une erreur de programmation, pas un message : l'éditeur fige la nature d'une action existante.
       if (existing && existing.what !== draft.what) throw new Error('An action keeps its nature: duplicate it instead.')
-      if (draft.what === 'command') {
-        if (existing?.source.kind === 'action') await updateAction.mutateAsync({ id: existing.source.action.id, ...draft.body })
-        else await createAction.mutateAsync(draft.body)
-      } else if (existing?.source.kind === 'task') {
-        await updateSchedule.mutateAsync({ id: existing.source.task.id, ...draft.body })
-      } else if (target) {
-        await createScoped.mutateAsync({ target, input: draft.body })
-      } else {
-        await createSchedule.mutateAsync(draft.body)
-      }
+      if (existing) await updateAction.mutateAsync({ id: existing.id, ...draft.body })
+      else if (draft.what === 'agent' && target) await createScoped.mutateAsync({ target, input: draft.body })
+      else await createAction.mutateAsync(draft.what === 'agent' ? { type: 'agent', ...draft.body } : draft.body)
     },
-    remove: (item: Automation) =>
-      bySource(item, (action) => deleteAction.mutateAsync(action.id), (task) => deleteSchedule.mutateAsync(task.id)),
+    remove: (item: Automation) => deleteAction.mutateAsync(item.id),
     /** Lance une commande (ou démarre un service), ou un passage d'agent. */
     run: (item: Automation, place: LaunchPlace = {}) =>
-      bySource<unknown>(
-        item,
-        (action) => runAction.mutateAsync({ action, conversationId: place.conversationId }),
-        (task) => runSchedule.mutateAsync({ id: task.id }),
-      ),
+      item.source.type === 'command'
+        ? runAction.mutateAsync({ action: item.source, conversationId: place.conversationId })
+        : runAgent.mutateAsync({ id: item.id }),
     /** Arrête un service ; rien pour le reste. */
     stop: async (item: Automation): Promise<void> => {
-      if (item.source.kind === 'action' && item.source.action.kind === 'service') {
-        await runAction.mutateAsync({ action: item.source.action, op: 'stop' })
+      if (item.source.type === 'command' && item.source.kind === 'service') {
+        await runAction.mutateAsync({ action: item.source, op: 'stop' })
       }
     },
     setPaused: (item: Automation, paused: boolean) =>
-      bySource<unknown>(
-        item,
-        (action) => actionRequest.mutateAsync({ method: 'patch', path: `/api/actions/${action.id}`, body: { schedule: { enabled: !paused } } }),
-        (task) => updateSchedule.mutateAsync({ id: task.id, enabled: !paused }),
-      ),
+      updateAction.mutateAsync({
+        id: item.id,
+        ...(item.source.type === 'command' ? { schedule: { enabled: !paused } } : { enabled: !paused }),
+      }),
     /** Valide une commande proposée, ou le script de vérification d'une tâche. */
-    approve: (item: Automation) =>
-      bySource<unknown>(
-        item,
-        (action) => approveAction.mutateAsync(action.id),
-        async (task) => (task.check ? approveCheck.mutateAsync({ id: task.id, script: task.check.script }) : undefined),
-      ),
+    approve: async (item: Automation) => {
+      if (item.source.type === 'command') return approveAction.mutateAsync(item.id)
+      const { check } = item.source
+      return check ? approveCheck.mutateAsync({ id: item.id, script: check.script }) : undefined
+    },
     /**
      * Refuse : une commande revient à ce qui a été validé (ou disparaît si rien ne l'a
      * été) ; une tâche perd son script de vérification et se met en pause (Q3).
      */
     reject: (item: Automation) =>
-      bySource<unknown>(
-        item,
-        (action) => actionRequest.mutateAsync({ method: 'post', path: `/api/actions/${action.id}/reject` }),
-        (task) => updateSchedule.mutateAsync({ id: task.id, checkScript: null, enabled: false }),
-      ),
+      item.source.type === 'command'
+        ? rejectAction.mutateAsync(item.id)
+        : updateAction.mutateAsync({ id: item.id, checkScript: null, enabled: false }),
   }
 }

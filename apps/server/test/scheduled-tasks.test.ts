@@ -9,12 +9,13 @@ import Fastify from 'fastify'
 import { fileURLToPath } from 'node:url'
 import { asc, eq } from 'drizzle-orm'
 import {
+  actionRuns,
   conversations,
   openDatabase,
   projects,
   runMigrations,
   scheduledRuns,
-  scheduledTasks,
+  actions,
   users,
   worktrees,
   type Db,
@@ -39,9 +40,11 @@ import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { TaskScheduler, buildRunPrompt } from '../src/scheduler/task-scheduler.js'
 import { runCheck } from '../src/scheduler/check.js'
-import { approveScheduleCheck, createScheduledTask, deleteScheduledTask, tasksToDto, updateScheduledTask } from '../src/scheduler/tasks.js'
+import { createAction, listActionRows, loadAction } from '../src/actions/actions.js'
+import { approveScheduleCheck, createScheduledTask, deleteScheduledTask, findAgentAction, tasksToDto, updateScheduledTask } from '../src/scheduler/tasks.js'
 import { instanceInfo } from '../src/instance/profile.js'
 import { HttpError, registerErrorHandler } from '../src/http/errors.js'
+import { registerActionRoutes } from '../src/http/routes/actions.js'
 import { registerScheduleRoutes } from '../src/http/routes/schedules.js'
 import { agentCwd } from '../src/workspace.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
@@ -52,6 +55,7 @@ import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { WorktreeCleanup } from '../src/worktrees/cleanup.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
 import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
+import { throughManageActions } from './manage-actions-support.js'
 
 const MINUTE = 60_000
 
@@ -59,7 +63,7 @@ const MINUTE = 60_000
 async function scheduleTask(t: TestContext, db: Db, dbPath: string, requests: AgentRequests) {
   const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
   return (from: string, args: object) =>
-    mcpClient(app, tokens.issue(from, sessionScope({ conversationId: from, projectId: 'project' }))).call('schedule_task', args)
+    throughManageActions(mcpClient(app, tokens.issue(from, sessionScope({ conversationId: from, projectId: 'project' }))))('schedule_task', args)
 }
 
 async function harness(t: TestContext) {
@@ -177,7 +181,7 @@ async function harness(t: TestContext) {
   }
 
   const runs = () => db.select().from(scheduledRuns).orderBy(asc(scheduledRuns.startedAt), asc(scheduledRuns.scheduledFor)).all()
-  const reload = (id: string) => db.select().from(scheduledTasks).where(eq(scheduledTasks.id, id)).get()!
+  const reload = (id: string) => db.select().from(actions).where(eq(actions.id, id)).get()!
 
   return {
     db, dir, dbPath, sessions, registry, config, scheduler, task, checkedTask, settled, finish, runs, reload, sent, terminated,
@@ -201,7 +205,7 @@ test('nextScheduleRun counts an interval from the last run and never catches up'
 })
 
 test('buildRunPrompt tells the agent it runs alone and hands over the previous run', () => {
-  const task = { name: 'Veille', prompt: 'Compare à {{previous_run_summary}} ({{previous_run_date}}).', projectId: 'p', maxDurationMinutes: 20, replyTimeoutMinutes: 45 }
+  const task = { label: 'Veille', prompt: 'Compare à {{previous_run_summary}} ({{previous_run_date}}).', projectId: 'p', scheduleMaxMinutes: 20, replyTimeoutMinutes: 45 }
   const first = buildRunPrompt({ task, trigger: 'schedule', firedAt: Date.now(), previous: null, publicUrl: '' })
   assert.match(first, /personne n'est au clavier/)
   assert.match(first, /premier tir/)
@@ -239,7 +243,7 @@ test('a due task opens a tagged session, then settles with the last reply as sum
   assert.match(thread.title, /^Veille · \d{4}-/)
   assert.match(sent[0]!.text, /Sonde les CLI\.$/)
   assert.ok(reload(created.id).nextRunAt! > due)
-  assert.ok(reload(created.id).lastRunAt)
+  assert.ok(reload(created.id).lastScheduledAt)
 
   // Le fil tourne : rien ne bouge.
   await scheduler.tick(due + MINUTE)
@@ -322,7 +326,7 @@ test('a one-off task fires once and pauses itself; a failed launch is recorded, 
   const once = task({ kind: 'once', at: Date.now() + MINUTE })
   await scheduler.tick(once.nextRunAt!)
   assert.equal(runs().length, 1)
-  assert.equal(reload(once.id).enabled, false)
+  assert.equal(reload(once.id).scheduleEnabled, false)
   assert.equal(reload(once.id).nextRunAt, null)
 
   failNextSends()
@@ -379,9 +383,9 @@ test('schedule_task creates a task from a session, within the agent guard rails'
   assert.match(created.content[0]!.text, /Tâche planifiée « Veille des CLI » créée/)
   // Ses tirs sont confinés, en auto mode (D15) : la réponse le dit.
   assert.match(created.content[0]!.text, /confinés, en auto mode/)
-  const row = db.select().from(scheduledTasks).get()!
+  const row = db.select().from(actions).get()!
   assert.equal(row.confined, null)
-  assert.equal(row.createdByConversationId, 'parent')
+  assert.equal(row.agentConversationId, 'parent')
   assert.deepEqual(JSON.parse(row.cadence), { kind: 'cron', expression: '0 9 * * 1' })
   assert.equal(new Date(row.nextRunAt!).getDay(), 1)
 
@@ -399,7 +403,7 @@ test('schedule_task creates a task from a session, within the agent guard rails'
   assert.equal(selfReplicating.isError, true)
   assert.match(selfReplicating.content[0]!.text, /elle-même un tir planifié/)
 
-  assert.equal(db.select().from(scheduledTasks).all().length, 1)
+  assert.equal(db.select().from(actions).all().length, 1)
 })
 
 test('runCheck turns the exit code into a verdict and keeps the output', async (t) => {
@@ -612,7 +616,7 @@ test('schedule_task can propose a check, which waits for the user', async (t) =>
   })
   assert.equal(result.isError, undefined, result.content[0]?.text)
   assert.match(result.content[0]!.text, /attend la validation/)
-  const row = db.select().from(scheduledTasks).get()!
+  const row = db.select().from(actions).get()!
   // Les fins de ligne Windows sont ramenées à `\n` dès la proposition.
   assert.equal(row.checkScript, 'set -e\nnpm view @openai/codex version')
   assert.equal(row.checkApprovedAt, null)
@@ -735,7 +739,7 @@ test('a task neither on demand nor scheduled is refused, at creation as at updat
   const unscheduled = updateScheduledTask(db, both, { cadence: null })
   assert.equal(unscheduled.cadence, null)
   assert.equal(unscheduled.nextRunAt, null)
-  assert.equal(unscheduled.enabled, true)
+  assert.equal(unscheduled.scheduleEnabled, true)
   // Et la lui rendre la réarme.
   const rescheduled = updateScheduledTask(db, unscheduled, { cadence: { kind: 'interval', minutes: 10 } })
   assert.ok(rescheduled.nextRunAt)
@@ -881,7 +885,7 @@ test('schedule_task creates an on-demand task, or one that runs in a new worktre
   const onDemand = await mcp({ name: 'Revue', prompt: 'Relis la dernière PR.' })
   assert.equal(onDemand.isError, undefined, onDemand.content[0]?.text)
   assert.match(onDemand.content[0]!.text, /à la demande/)
-  const row = db.select().from(scheduledTasks).get()!
+  const row = db.select().from(actions).get()!
   assert.equal(row.cadence, null)
   assert.equal(row.onDemand, true)
   assert.equal(row.nextRunAt, null)
@@ -894,14 +898,14 @@ test('schedule_task creates an on-demand task, or one that runs in a new worktre
   const inTree = await mcp({ name: 'Audit', prompt: 'Audite.', cron: '0 9 * * 1', on_demand: false, worktree_mode: 'new' })
   assert.equal(inTree.isError, undefined, inTree.content[0]?.text)
   assert.match(inTree.content[0]!.text, /worktree neuf/)
-  const audit = db.select().from(scheduledTasks).where(eq(scheduledTasks.name, 'Audit')).get()!
+  const audit = db.select().from(actions).where(eq(actions.label, 'Audit')).get()!
   assert.equal(audit.worktreeMode, 'new')
   assert.equal(audit.onDemand, false)
 
   const badMode = await mcp({ name: 'x', prompt: 'x', worktree_mode: 'elsewhere' })
   assert.equal(badMode.isError, true)
 
-  assert.equal(db.select().from(scheduledTasks).all().length, 2)
+  assert.equal(db.select().from(actions).all().length, 2)
 })
 
 /* ------------------------------------------------------------- portée (#208, AC-09) */
@@ -922,13 +926,16 @@ async function scopedHarness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, as)).get()
   })
   registerErrorHandler(app)
-  registerScheduleRoutes(app, { db, config } as never, sessions, registry, scheduler)
+  const handlers = registerScheduleRoutes(app, { db, config } as never, sessions, registry, scheduler)
+  // Le contrat unique : seules les commandes ont besoin du lanceur, et ces tests n'en lisent que la ligne.
+  const commandRunner = { toDtos: async (rows: { id: string }[]) => rows.map((row) => ({ type: 'command', id: row.id })) }
+  registerActionRoutes(app, { db, config } as never, sessions, commandRunner as never, handlers)
   t.after(() => app.close())
 
-  const call = async (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, user = 'owner') => {
+  const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, user = 'owner') => {
     as = user
     const response = await app.inject({ method, url, payload })
-    return { status: response.statusCode, body: response.json() as ScheduledTaskDto & { error?: { code: string } } & { stdout?: string } }
+    return { status: response.statusCode, body: (response.body ? response.json() : null) as ScheduledTaskDto & { error?: { code: string } } & { stdout?: string } }
   }
   const body = (overrides: object = {}) => ({ name: 'Ménage', agent: 'claude', config: DEFAULT_CLAUDE_CONFIG, prompt: 'Range.', cadence: null, ...overrides })
   const useVault = () => {
@@ -1129,4 +1136,74 @@ test('an instance task stops running, and can no longer be changed, once its cre
   assert.equal(run.status, 'failed')
   assert.match(run.error ?? '', /administrat/)
   assert.equal(sent.length, 0)
+})
+
+test('a command and an agent task share the actions table without seeing each other', async (t) => {
+  const { db, scheduler } = await harness(t)
+  const command = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'pnpm test', onDemand: true }, null)
+  const agent = createScheduledTask(db, { projectId: 'project', userId: 'owner' }, onDemandInput({ cadence: { kind: 'interval', minutes: 10 } }))
+
+  // Chacun ne se lit que par son propre geste.
+  assert.deepEqual(listActionRows(db, ['project']).map((row) => row.id), [command.id])
+  assert.equal(findAgentAction(db, agent.id)?.id, agent.id)
+  assert.equal(findAgentAction(db, command.id), undefined)
+  assert.throws(() => loadAction(db, agent.id), (err: unknown) => err instanceof HttpError && err.code === 'action_not_found')
+  assert.deepEqual(db.select({ id: actions.id }).from(actions).orderBy(asc(actions.createdAt)).all().length, 2)
+
+  // Le planificateur d'agents ne tire pas une commande échue, ni l'inverse.
+  db.update(actions).set({ scheduleEnabled: true, nextRunAt: 1, cadence: JSON.stringify({ kind: 'interval', minutes: 10 }) }).where(eq(actions.id, command.id)).run()
+  await scheduler.tick(Date.now())
+  assert.equal(db.select().from(scheduledRuns).all().length, 0)
+  assert.equal(db.select().from(actionRuns).all().length, 0)
+
+  // Supprimer l'un laisse l'autre.
+  deleteScheduledTask(db, agent.id)
+  assert.deepEqual(db.select({ id: actions.id }).from(actions).all(), [{ id: command.id }])
+})
+
+test('/api/actions serves both natures and routes by the type of the row', async (t) => {
+  const { db, call, body } = await scopedHarness(t)
+  const created = await call('POST', '/api/projects/project/actions', body({ type: 'agent' }))
+  assert.equal(created.status, 201, JSON.stringify(created.body))
+  assert.equal(created.body.type, 'agent')
+  const id = created.body.id
+  const command = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'pnpm test' }, null)
+
+  const list = await call('GET', '/api/actions')
+  const types = (list.body as unknown as { type: string; id: string }[]).map((row) => `${row.type}:${row.id}`).sort()
+  assert.deepEqual(types, [`agent:${id}`, `command:${command.id}`].sort())
+
+  const patched = await call('PATCH', `/api/actions/${id}`, { name: 'Autre' })
+  assert.equal(patched.status, 200, JSON.stringify(patched.body))
+  assert.equal(patched.body.name, 'Autre')
+
+  const runNow = await call('POST', `/api/actions/${id}/run`, {})
+  assert.notEqual(runNow.status, 404)
+
+  // Hors projet : la création par /api/actions demande la nature, et la portée.
+  const outside = await call('POST', '/api/actions', body({ type: 'agent', scope: 'none' }))
+  assert.equal(outside.status, 201, JSON.stringify(outside.body))
+  assert.equal(outside.body.type, 'agent')
+  assert.equal((await call('GET', '/api/actions', undefined, 'other')).body.length, 0)
+  assert.equal((await call('POST', '/api/actions', body({ scope: 'none' }))).status, 400)
+
+  // Le script d'essai suit.
+  const tried = await call('POST', '/api/actions/check-test', { scope: 'none', script: 'echo ok' })
+  assert.equal(tried.status, 200, JSON.stringify(tried.body))
+
+  // Les anciens chemins répondent encore, sur les mêmes lignes.
+  assert.equal(((await call('GET', '/api/schedules')).body as unknown as unknown[]).length, 2)
+
+  // Une nature ne passe pas par les routes de l'autre.
+  const wrongA = await call('POST', `/api/actions/${id}/approve`)
+  assert.equal(wrongA.status, 400)
+  assert.equal(wrongA.body.error?.code, 'action_wrong_type')
+  const wrongB = await call('POST', `/api/actions/${command.id}/check/approve`, { script: 'x' })
+  assert.equal(wrongB.status, 400)
+  assert.equal(wrongB.body.error?.code, 'action_wrong_type')
+  assert.equal((await call('DELETE', `/api/actions/${command.id}/grants/g`)).status, 400)
+
+  const removed = await call('DELETE', `/api/actions/${id}`)
+  assert.equal(removed.status, 204)
+  assert.equal(db.select().from(actions).where(eq(actions.id, id)).all().length, 0)
 })
