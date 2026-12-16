@@ -37,6 +37,9 @@ const MAX_REVIEW_SUMMARY_CHARS = 4000
 /** Ce que la revue demande au daemon : la configuration qu'aurait une session lancée. */
 export type ReviewerConfig = (agent: AgentKind, project: ProjectRow, userId: string) => Promise<AgentConfig>
 
+/** Les PR relues à la fois par le balayage de fusion. */
+const RECONCILE_CONCURRENCY = 4
+
 /**
  * La revue d'une PR de carte, en boucle avec la session qui l'a écrite (#68).
  *
@@ -429,16 +432,29 @@ export class Reviews {
       .innerJoin(conversations, eq(conversations.id, cardReviews.authorConversationId))
       .where(inArray(cardReviews.state, ['reviewing', 'changes', 'approved']))
       .all()
-    for (const { review, userId } of open) {
-      const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
-      if (!project) continue
-      try {
-        const pr = await this.forge.readPullRequest(project.workspacePath, String(review.prNumber), this.token?.(userId))
-        if (pr.state !== 'MERGED') continue
-      } catch {
-        // La forge ne répond pas : au prochain balayage.
-        continue
-      }
+    // Les lectures de la forge se font par lots bornés : une par revue ouverte, en file,
+    // retardait la fusion qui suit. Le marquage, lui, reste séquentiel (transactions).
+    const merged: CardReviewRow[] = []
+    for (let i = 0; i < open.length; i += RECONCILE_CONCURRENCY) {
+      const batch = open.slice(i, i + RECONCILE_CONCURRENCY)
+      const states = await Promise.all(
+        batch.map(async ({ review, userId }) => {
+          const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
+          if (!project) return false
+          try {
+            const pr = await this.forge.readPullRequest(project.workspacePath, String(review.prNumber), this.token?.(userId))
+            return pr.state === 'MERGED'
+          } catch {
+            // La forge ne répond pas : au prochain balayage.
+            return false
+          }
+        }),
+      )
+      batch.forEach(({ review }, index) => {
+        if (states[index]) merged.push(review)
+      })
+    }
+    for (const review of merged) {
       this.markMerged(review)
       this.note(review.cardId, review.authorConversationId, `PR #${review.prNumber} fusionnée dans \`${review.base}\` hors de Solera : revue close, carte terminée.`)
     }

@@ -12,6 +12,7 @@ const access: GitHubAccess = {
   repository: 'Tipaq/solera',
   branches: () => ['feat/774-proxy'],
   base: () => 'parent/765-x',
+  repositoryId: () => 'R_1',
   token: () => 'ghp_secret',
 }
 const policy = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port: 7517 }, github: access })
@@ -94,6 +95,10 @@ test('GraphQL : createPullRequest de la branche de la session vers la base de sa
   assert.equal(policy.decide({ ...api, method: 'GET' }).action, 'deny')
   const input = (extra: object = {}) => ({ input: { repositoryId: 'R_1', baseRefName: 'parent/765-x', headRefName: 'feat/774-proxy', title: 't', body: 'b', ...extra } })
   assert.equal(body(api, gql(CREATE, input())).action, 'allow')
+  assert.equal(body(api, gql(CREATE, input({ repositoryId: 'R_other' }))).action, 'deny')
+  assert.equal(body(api, gql(CREATE, input({ repositoryId: undefined }))).action, 'deny')
+  const unresolved = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port: 7517 }, github: { ...access, repositoryId: () => null } })
+  assert.equal(unresolved.decideBody(api, gql(CREATE, input()), false).action, 'deny')
   assert.equal(body(api, gql(CREATE, input({ headRefName: 'main' }))).action, 'deny')
   assert.equal(body(api, gql(CREATE, input({ baseRefName: 'main' }))).action, 'deny')
   assert.equal(body(api, gql(CREATE, input({ headRepositoryId: 'R_2' }))).action, 'deny')

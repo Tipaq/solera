@@ -24,6 +24,10 @@ import type { Endpoint, ProxyRequest, SealedPolicy } from './policy.js'
  * à part) comme dans un pod de session.
  */
 
+/** Le délai de verdict de srt quand l'appelant n'en donne pas, et le nombre de corps attendus à la fois. */
+const DEFAULT_DECIDER_TIMEOUT_MS = 30_000
+const MAX_PENDING = 256
+
 export interface SealedProxyOptions {
   policy: SealedPolicy
   /** Où écouter : la boucle locale sur un hôte, l'IP du pod du serveur dans le cluster. */
@@ -105,7 +109,18 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
   const toProxy = new PassThrough()
   const fromProxy = new PassThrough()
   // Les requêtes dont le corps est attendu, par identifiant.
-  const pending = new Map<number, ProxyRequest>()
+  // Bornée : srt ne dit pas quand il abandonne une requête, et une Map ne se vide pas seule.
+  // Une entrée plus vieille que le délai du décideur ne recevrait plus de verdict utile.
+  const pending = new Map<number, { request: ProxyRequest; at: number }>()
+  const pendingTtlMs = (deciderTimeoutMs ?? DEFAULT_DECIDER_TIMEOUT_MS) * 2
+  const trimPending = (): void => {
+    const limit = Date.now() - pendingTtlMs
+    // Une Map garde l'ordre d'insertion : les plus anciennes sont en tête.
+    for (const [id, entry] of pending) {
+      if (entry.at >= limit && pending.size <= MAX_PENDING) break
+      pending.delete(id)
+    }
+  }
   fromProxy.on(
     'data',
     readFrames((message) => {
@@ -114,8 +129,9 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
         return
       }
       if (message.t === 'body') {
-        const request = pending.get(message.id as number)
-        if (!request) return
+        const entry = pending.get(message.id as number)
+        if (!entry) return
+        const { request } = entry
         pending.delete(message.id as number)
         const data = Buffer.from(String(message.data ?? ''), 'base64')
         toProxy.write(frame({ t: 'verdict', id: message.id, ...policy.decideBody(request, data, message.cut === true) }))
@@ -125,7 +141,10 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
       const request = message as unknown as ProxyRequest
       const verdict = policy.decide(request)
       // Le corps arrive dans une trame à part ; le verdict suit.
-      if (verdict.action === 'need_body') pending.set(message.id as number, request)
+      if (verdict.action === 'need_body') {
+        trimPending()
+        pending.set(message.id as number, { request, at: Date.now() })
+      }
       // Une raison sans caractère de contrôle : srt couperait le lien pour moins.
       toProxy.write(frame({ t: 'verdict', id: message.id, ...verdict }))
     }, () => toProxy.end()),
@@ -165,6 +184,7 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
     port: address.port,
     closed,
     close: async () => {
+      pending.clear()
       await proxy.close('closed')
       toProxy.end()
       fromProxy.end()
