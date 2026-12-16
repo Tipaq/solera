@@ -22,6 +22,28 @@ function originOf(workspacePath: string): string | null {
 }
 
 /**
+ * L'identifiant GraphQL d'un dépôt, lu avec le jeton du compte ; null si la forge ne
+ * répond pas ou ne le donne pas.
+ */
+async function fetchRepositoryId(repository: string, token: string): Promise<string | null> {
+  const [owner, name] = repository.split('/')
+  try {
+    const response = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'solera' },
+      body: JSON.stringify({ query: 'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }', variables: { owner, name } }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) return null
+    const json = (await response.json()) as { data?: { repository?: { id?: unknown } | null } }
+    const id = json.data?.repository?.id
+    return typeof id === 'string' && id ? id : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Ce que le proxy d'une session `sealed` sait de GitHub (#774) : le dépôt du projet, les
  * branches de ses arbres (l'arbre de la session et ceux qu'elle a créés ; jamais la branche
  * d'une carte parente, où seul le serveur fusionne), la branche que sa PR doit viser, et le
@@ -36,8 +58,25 @@ export function githubAccessFor(
   const repository = originOf(workspacePath)
   const projectId = conversation.projectId
   if (!repository || !projectId) return undefined
-  return {
+  // Résolu en arrière-plan, au premier besoin, et refait tant qu'il échoue : le décideur
+  // est synchrone, et une PR refusée « pas encore résolu » est simplement relancée.
+  let repositoryId: string | null = null
+  let resolving = false
+  const access: GitHubAccess = {
     repository,
+    repositoryId() {
+      if (repositoryId === null && !resolving) {
+        const credential = token(conversation.userId)
+        if (credential) {
+          resolving = true
+          void fetchRepositoryId(repository, credential).then((id) => {
+            repositoryId = id
+            resolving = false
+          })
+        }
+      }
+      return repositoryId
+    },
     branches() {
       const live = db
         .select({ id: worktrees.id, name: worktrees.name })
@@ -65,4 +104,6 @@ export function githubAccessFor(
     },
     token: () => token(conversation.userId),
   }
+  access.repositoryId()
+  return access
 }
