@@ -146,7 +146,7 @@ test('le catalogue global : list_projects, un paramètre project, et rien de ce 
   ]) {
     assert.ok(!names.includes(absent), absent)
   }
-  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'write_memory', 'start_session']) {
+  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'read_memory', 'write_memory', 'start_session']) {
     assert.ok(names.includes(present), present)
   }
 
@@ -230,6 +230,9 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   await call('write_memory', { project: 'alpha', file: 'port.md', content: 'Port 4242.' })
   assert.equal(await readFile(join(dir, 'memory', 'threads', 'owner', 'qui.md'), 'utf8'), '---\nname: qui\ndescription: Tim\n---\nTim.')
   assert.ok(existsSync(join(dir, 'memory', 'projects', 'alpha', 'port.md')))
+  // Hors session, rien ne lit le dossier : `read_memory` rend l'index et les notes (#790).
+  assert.match((await call('read_memory', {})).text, /MEMORY\.md[\s\S]*Notes : qui\.md/)
+  assert.equal((await call('read_memory', { project: 'alpha', file: 'port.md' })).text, 'Port 4242.')
 })
 
 test('dans un projet partagé, un membre lit et agit comme dans l’interface, mais SOLERA.md et la mémoire restent au propriétaire', async (t) => {
