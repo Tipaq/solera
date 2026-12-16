@@ -73,7 +73,7 @@ The full specification lives in [docs/SPEC.md](docs/SPEC.md) (French).
   session list and sit under their task in the sidebar. An optional check script
   runs first, in any language: exit 0 wakes the agent with the script's output,
   exit 10 skips the run without opening a session, so a daily watch only costs
-  tokens when something changed. Agents can schedule too, through `schedule_task`,
+  tokens when something changed. Agents can schedule too, through `manage_actions`,
   the durable equivalent of Claude's session-bound cron; a check script an agent
   writes waits for your approval before it runs.
 - **Shared instructions and memory.** One `SOLERA.md` and one project memory for
@@ -118,7 +118,7 @@ memory under `~/.claude`, Codex reads `AGENTS.md`, OpenCode and Grok Build read
 | Codex | Added to its developer instructions | The index is given at startup; it reads notes from the folder and writes through MCP tools |
 | OpenCode | Sent as the system prompt of each message | The index comes with each message; it reads notes from the folder and writes through MCP tools |
 | Grok Build | Appended to its system prompt when the session is created (`rules`) | The index is given at creation; it reads notes from the folder and writes through MCP tools |
-| Agent tools | `read_instructions` · `update_instructions` | `read_memory` · `write_memory` |
+| Agent tools | `read_instructions` · `update_instructions` | `write_memory` |
 | Edited from | Settings › Instructions (global), the project page, the conversation header | The project page |
 
 **Where a project's instructions live** is chosen when the project is created, and

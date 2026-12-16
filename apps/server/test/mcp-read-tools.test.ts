@@ -16,14 +16,14 @@ import {
   conversations,
   events,
   instructions,
-  projectActions,
+  actions,
   projects,
   worktrees,
 } from '@solera/db'
 import { listComponentsTool } from '../src/design-system/mcp-tools.js'
 import type { McpToolContext } from '../src/mcp/tools.js'
 import { indexConversation } from '../src/search/search-index.js'
-import { directCall, git, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, git, harness, sameCall, sameMerged, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -70,17 +70,17 @@ test('lectures : le même catalogue, mémoire, design system et fil libre compri
   const memoryDir = join(h.dir, 'memory')
 
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
-  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'count_active_sessions', 'find_file_edits', 'list_cards', 'read_card', 'list_actions', 'read_instructions']) {
+  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'list_cards', 'read_card', 'manage_actions', 'read_instructions']) {
     assert.ok(plain.includes(name), name)
   }
-  assert.ok(!plain.includes('read_memory') && !plain.includes('list_components'))
+  assert.ok(!plain.includes('write_memory') && !plain.includes('list_components'))
   const full = await sameCatalog(
     h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir, designSystemState: join(h.dir, 'ds.json') })),
   )
-  for (const name of ['read_memory', 'list_components', 'read_component', 'show_prototype']) assert.ok(full.includes(name), name)
-  // Un fil libre lit la mémoire de ses fils libres, et la partie globale de SOLERA.md sans `scope`.
+  for (const name of ['write_memory', 'list_components', 'read_component', 'show_prototype']) assert.ok(full.includes(name), name)
+  // Un fil libre lit la partie globale de SOLERA.md sans `scope`.
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', memoryDir, designSystemState: join(h.dir, 'ds.json') })))
-  assert.deepEqual(free.filter((name) => name.startsWith('read_')).sort(), ['read_instructions', 'read_memory'])
+  assert.deepEqual(free.filter((name) => name.startsWith('read_')).sort(), ['read_instructions'])
 })
 
 test('search_history et read_conversation : mêmes réponses, fil long compris', async (t) => {
@@ -123,6 +123,8 @@ test('search_history et read_conversation : mêmes réponses, fil long compris',
   await sameCall(author, 'read_conversation', { id: 'long', before: cursor })
   await sameCall(author, 'read_conversation', { id: 'long', before: 3 })
   await sameCall(author, 'read_conversation', { id: 'long', before: 1.5 })
+  // L'état et l'attente existent aussi en session (#788) ; elle n'a pas reply_session à proposer.
+  await directCall(author, 'read_conversation', { id: 'other', wait_seconds: 1 }, { text: /^État : au repos, racine du projet, dernière activité .*\n.*send_session_message.*\n\nLa migration des jetons \| session:other / })
 })
 
 test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses', async (t) => {
@@ -140,14 +142,14 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   h.conversation('waiting', { status: 'awaiting_input', projectId: null })
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  await sameCall(author, 'list_sessions', {})
-  assert.match((await sameCall(author, 'list_sessions', { within_minutes: 60 })).text, /worktree feat\/x, branche feat\/x, 1 fichier\(s\) modifié\(s\)/)
+  await sameMerged(author, 'list_sessions', {}, 'list_sessions', { within_minutes: 15 })
+  assert.match((await sameMerged(author, 'list_sessions', { within_minutes: 60 }, 'list_sessions', { within_minutes: 60 })).text, /worktree feat\/x, branche feat\/x, 1 fichier\(s\) modifié\(s\)/)
   await sameCall(author, 'list_sessions', { within_minutes: 0 })
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(conversations).set({ status: 'running' }).where(eq(conversations.id, 'author')).run()
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(conversations).set({ status: 'idle', loopCount: 0, backgroundCount: 0 }).run()
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(projects).set({ workspacePath: join(h.dir, 'absent') }).run()
   await sameCall(author, 'list_sessions', { within_minutes: 1440 })
 
@@ -158,19 +160,19 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   for (let i = 0; i < 10; i++) edit(h, 'old', 1 + i, `src/f${i}.ts`, 20 * MINUTE + i * 1000, i ? 'modified' : 'created')
   edit(h, 'recent', 1, 'src/a.ts', MINUTE)
   edit(h, 'looping', 1, 'docs/ancien.md', 5 * 60 * MINUTE, 'deleted')
-  await sameCall(author, 'find_file_edits', {})
-  await sameCall(author, 'find_file_edits', { path: './src/a.ts' })
-  await sameCall(author, 'find_file_edits', { path: 'a.ts' })
-  await sameCall(author, 'find_file_edits', { path: 'docs/ancien.md' })
-  await sameCall(author, 'find_file_edits', { path: 'docs/ancien.md', within_minutes: 600 })
-  await sameCall(author, 'find_file_edits', { path: 'rien.ts' })
+  await sameMerged(author, 'find_file_edits', {}, 'list_sessions', { file: '*' })
+  await sameMerged(author, 'find_file_edits', { path: './src/a.ts' }, 'list_sessions', { file: './src/a.ts' })
+  await sameMerged(author, 'find_file_edits', { path: 'a.ts' }, 'list_sessions', { file: 'a.ts' })
+  await sameMerged(author, 'find_file_edits', { path: 'docs/ancien.md' }, 'list_sessions', { file: 'docs/ancien.md' })
+  await sameMerged(author, 'find_file_edits', { path: 'docs/ancien.md', within_minutes: 600 }, 'list_sessions', { file: 'docs/ancien.md', within_minutes: 600 })
+  await sameMerged(author, 'find_file_edits', { path: 'rien.ts' }, 'list_sessions', { file: 'rien.ts' })
   h.db.update(conversations).set({ status: 'idle' }).run()
-  await sameCall(author, 'find_file_edits', { within_minutes: 30 })
+  await sameMerged(author, 'find_file_edits', { within_minutes: 30 }, 'list_sessions', { file: '*', within_minutes: 30 })
   for (let i = 0; i < 45; i++) h.conversation(`many-${i}`)
   for (let i = 0; i < 45; i++) edit(h, `many-${i}`, 1, 'src/a.ts', MINUTE + (i + 1) * 1000)
-  assert.match((await sameCall(author, 'find_file_edits', { path: 'src/a.ts' })).text, /Liste plafonnée à 40/)
+  assert.match((await sameMerged(author, 'find_file_edits', { path: 'src/a.ts' }, 'list_sessions', { file: 'src/a.ts' })).text, /Liste plafonnée à 40/)
   // Une session inconnue n'a pas d'arbre : elle voit tous ceux du projet.
-  await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'stranger' })), 'find_file_edits', { path: 'src/a.ts' })
+  await sameMerged(h.session(sessionScope({ projectId: 'project', conversationId: 'stranger' })), 'find_file_edits', { path: 'src/a.ts' }, 'list_sessions', { file: 'src/a.ts' })
 })
 
 test('list_cards et read_card : mêmes réponses, liens et notes compris', async (t) => {
@@ -222,7 +224,7 @@ test('list_cards et read_card : mêmes réponses, liens et notes compris', async
   await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'plain' })), 'read_card', { number: 1 })
 })
 
-test('list_actions, read_memory et read_instructions : mêmes réponses', async (t) => {
+test('list_actions et read_instructions : mêmes réponses', async (t) => {
   const h = await harness(t)
   h.conversation('author')
   h.conversation('free', { projectId: null })
@@ -231,29 +233,14 @@ test('list_actions, read_memory et read_instructions : mêmes réponses', async 
   const free = h.session(sessionScope({ conversationId: 'free', memoryDir }))
 
   await sameCall(author, 'list_actions', {})
-  const action = (id: string, values: Partial<typeof projectActions.$inferInsert>) =>
-    h.db.insert(projectActions).values({ id, projectId: 'project', label: id, kind: 'task', command: 'pnpm test', createdAt: Number(id.slice(1)), updatedAt: 1, ...values }).run()
+  const action = (id: string, values: Partial<typeof actions.$inferInsert>) =>
+    h.db.insert(actions).values({ id, projectId: 'project', label: id, kind: 'task', command: 'pnpm test', createdAt: Number(id.slice(1)), updatedAt: 1, ...values }).run()
   action('a1', { approvedAt: 1, subdir: 'apps/web', description: 'Les tests.', command: 'pnpm i\npnpm test' })
   action('a2', { kind: 'service', url: 'http://127.0.0.1:{port}', placement: 'per-worktree' })
   action('a3', { kind: 'service', placement: 'branch', pinnedBranch: 'main', cadence: JSON.stringify({ kind: 'cron', expression: '0 8 * * *' }), scheduleEnabled: true, nextRunAt: Date.UTC(2026, 11, 4, 8), stopCadence: JSON.stringify({ kind: 'interval', minutes: 60 }) })
   action('a4', { cadence: JSON.stringify({ kind: 'once', at: Date.UTC(2026, 11, 5) }), onDemand: false })
   action('a5', { cadence: '{illisible', kind: 'service', placement: 'root' })
   assert.match((await sameCall(author, 'list_actions', {})).text, /placement `branch` : toujours sur `main`/)
-
-  await sameCall(author, 'read_memory', {})
-  await mkdir(memoryDir)
-  await sameCall(author, 'read_memory', {})
-  await writeFile(join(memoryDir, 'port.md'), '---\nname: port\n---\n5174.')
-  await writeFile(join(memoryDir, 'notes.txt'), 'ignoré')
-  await sameCall(author, 'read_memory', {})
-  await writeFile(join(memoryDir, 'MEMORY.md'), '- [port](port.md)\n\n')
-  await writeFile(join(memoryDir, 'a.md'), 'A.')
-  assert.match((await sameCall(author, 'read_memory', {})).text, /Notes : a\.md, port\.md\.$/)
-  await sameCall(free, 'read_memory', {})
-  await sameCall(author, 'read_memory', { file: 'port.md' })
-  await sameCall(author, 'read_memory', { file: ' absent.md ' })
-  await sameCall(author, 'read_memory', { file: '../secret.md' })
-  await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir: join(h.dir, 'nulle-part') })), 'read_memory', {})
 
   await sameCall(author, 'read_instructions', {})
   h.db.insert(instructions).values([

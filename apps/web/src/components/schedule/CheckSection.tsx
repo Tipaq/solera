@@ -11,7 +11,8 @@ import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, Field } from '
 import { Suspense, lazy } from 'react'
 import { formatDuration } from '../../lib/format'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
-import { useApproveScheduleCheck, useTestScheduleCheck, useTestScopedScheduleCheck, type ScheduleTarget } from '../../lib/schedules'
+import { useApproveActionCheck, useTestActionCheck, useTestScopedActionCheck } from '../../lib/actions'
+import type { ScheduleTarget } from '../../lib/schedules'
 
 /**
  * L'éditeur du script, chargé à part.
@@ -52,8 +53,8 @@ export function CheckSection({
   onTimeoutChange: (timeout: string) => void
 }) {
   const t = useTranslate()
-  const local = useTestScheduleCheck(projectId)
-  const scoped = useTestScopedScheduleCheck()
+  const local = useTestActionCheck(projectId)
+  const scoped = useTestScopedActionCheck()
   const outside = target && target.scope !== 'project' ? target : null
   const test = outside ? scoped : local
   const play = (input: { script: string; timeoutSeconds: number; taskId?: string }) =>
@@ -174,7 +175,7 @@ export function CheckReview({
   timeoutSeconds: number
 }) {
   const t = useTranslate()
-  const test = useTestScheduleCheck(projectId ?? '')
+  const test = useTestActionCheck(projectId ?? '')
   return (
     <div className="flex flex-col gap-2">
       <pre className="max-h-64 overflow-auto rounded bg-sunken px-2.5 py-2 font-mono text-code whitespace-pre-wrap text-ink">{script}</pre>
@@ -218,7 +219,7 @@ export function CheckApprovalDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const t = useTranslate()
-  const approve = useApproveScheduleCheck()
+  const approve = useApproveActionCheck()
   const check = task.check
   if (!check) return null
   return (

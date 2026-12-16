@@ -7,7 +7,7 @@ import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mc
 import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } from './store.js'
 
 /**
- * `read_memory` et `write_memory`, qui retire aussi une note (#366), servis par le serveur (ADR 0004). Le
+ * `write_memory`, qui retire aussi une note (#366), servi par le serveur (ADR 0004). Le
  * dossier est celui que la portée du jeton désigne (`McpSessionScope.memoryDir`), lu et
  * écrit sur l'hôte.
  */
@@ -45,6 +45,7 @@ function memoryLabel({ caller, project }: McpToolContext): string {
 
 const UNAVAILABLE = "La mémoire n'est pas disponible dans cette session."
 
+/** En session, la lecture se fait avec `cat` (le prompt le dit) ; ici, lire une note ou savoir si elle existe. */
 const readNote = (dir: string, file: string) => readFile(join(dir, file), 'utf8').catch(() => null)
 
 /** Les notes de la mémoire, index d'abord. */
@@ -56,13 +57,17 @@ async function memoryFiles(dir: string): Promise<string[]> {
 }
 
 const READ_DESCRIPTION =
-  "Lit la mémoire de ce projet, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus."
+  "Lit la mémoire de ce projet, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus. Lis avant d'écrire : `write_memory` remplace la note."
 
-export const readMemoryTool = defineTool({
+/**
+ * Seulement en mode global (#790) : une session lit sa mémoire avec `cat` (le dossier lui
+ * est ouvert, confinée ou en conteneur), un client hors session n'a aucun système de
+ * fichiers et écraserait des notes qu'il n'a jamais vues.
+ */
+const readMemoryTool = defineTool({
   name: 'read_memory',
   description: READ_DESCRIPTION,
   family: 'agentMemory',
-  listedFor: forFreeThread(READ_DESCRIPTION),
   schema: z.object({ file: z.string().describe("Note à lire. Omettre pour l'index.").optional() }),
   handler: async (args, ctx) => {
     const dir = memoryDir(ctx)
@@ -74,11 +79,11 @@ export const readMemoryTool = defineTool({
       return toolText(content)
     }
     const files = await memoryFiles(dir)
-    if (files.length === 0) return toolText(`Mémoire vide (${dir}).`)
+    if (files.length === 0) return toolText('Mémoire vide.')
     const index = await readNote(dir, MEMORY_INDEX_FILE)
     return toolText(
       [
-        `Mémoire ${memoryLabel(ctx)}, dans ${dir} :`,
+        `Mémoire ${memoryLabel(ctx)} :`,
         index ? `${MEMORY_INDEX_FILE} :\n\n${index.trim()}` : `Pas de ${MEMORY_INDEX_FILE}.`,
         `Notes : ${files.filter((candidate) => candidate !== MEMORY_INDEX_FILE).join(', ') || 'aucune'}.`,
       ].join('\n\n'),
@@ -124,7 +129,7 @@ export const writeMemoryTool = defineTool({
   },
 })
 
-export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool]
+export const MEMORY_TOOLS = [writeMemoryTool]
 
 const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes sessions libres.'
 

@@ -29,7 +29,6 @@ import type { Config } from '../src/config.js'
 import { Decisions } from '../src/decisions/decisions.js'
 import { EventLog } from '../src/events/event-log.js'
 import { ForgeError, type Forge, type PullRequest } from '../src/reviews/forge.js'
-import { ESCALATION_OPTIONS } from '../src/reviews/reviews.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { Environments } from '../src/environments/environments.js'
@@ -183,7 +182,7 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
 
   const asked = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(asked.isError, false, asked.text)
-  assert.match(asked.text, /tour 1 sur 3/)
+  assert.match(asked.text, /tour 1/)
 
   const row = review()
   assert.equal(row.state, 'reviewing')
@@ -210,7 +209,7 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
 
   // Le briefing le dit aussi, chacune à sa façon.
   const brief = (id: string) => projectOverview(db, { projectId: 'project', conversationId: id, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief(AUTHOR), /request_review/)
+  assert.match(brief(AUTHOR), /skill `delivery`/)
   assert.match(brief(reviewer.id), /Tu es la revue/)
 
   const again = await call(AUTHOR, 'request_review', { pr: '42' })
@@ -270,7 +269,7 @@ test('revue : une session lancée à la racine fait relire le worktree créé pa
   assert.equal(reviewer.worktreeId, 'tree', 'La revue est lancée dans le worktree de la PR')
 })
 
-test('revue : corrections, nouveau tour, puis vert qui range la carte « à vérifier »', async (t) => {
+test('revue : corrections, nouveau tour, puis vert', async (t) => {
   const { db, pr, commit, call, review, inbox } = await harness(t)
   await call(AUTHOR, 'request_review', { pr: '42' })
   const reviewer = review().reviewerConversationId!
@@ -292,59 +291,44 @@ test('revue : corrections, nouveau tour, puis vert qui range la carte « à vér
   assert.equal(round2.isError, false, round2.text)
   assert.equal(review().round, 2)
   assert.equal(review().state, 'reviewing')
-  assert.match(inbox(reviewer).at(-1)!.body, /tour 2 sur 3/)
+  assert.match(inbox(reviewer).at(-1)!.body, /tour 2/)
 
   const approve = await call(reviewer, 'submit_review', { verdict: 'approve', summary: 'Tout est traité.' })
   assert.equal(approve.isError, false, approve.text)
   assert.equal(review().state, 'approved')
   assert.equal(review().reviewedSha, pr.headSha)
-  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review')
-  const move = db.select().from(cardMoves).where(eq(cardMoves.cardId, 'card')).get()!
-  assert.equal(move.toColumn, 'review')
-  assert.equal(move.userId, null)
   assert.match(inbox(AUTHOR).at(-1)!.body, /Ne fusionne pas/)
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review', 'Au vert, une personne doit relire')
 })
 
-test('revue : au plafond, une décision part, et « un tour de plus » relève le plafond', async (t) => {
-  const { db, pr, commit, call, review, inbox, decisions } = await harness(t)
+test('revue : une PR approuvée puis fusionnée à la main termine la carte', async (t) => {
+  const { db, pr, call, review, requests } = await harness(t)
   await call(AUTHOR, 'request_review', { pr: '42' })
-  const reviewer = review().reviewerConversationId!
+  await call(review().reviewerConversationId!, 'submit_review', { verdict: 'approve', summary: 'ok' })
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review')
 
-  for (let round = 1; round <= 3; round += 1) {
-    if (round > 1) {
-      pr.headSha = await commit(`tour ${round}\n`)
-      const asked = await call(AUTHOR, 'request_review', { pr: '42' })
-      assert.equal(asked.isError, false, asked.text)
-    }
-    const verdict = await call(reviewer, 'submit_review', { verdict: 'changes', summary: `Encore faux au tour ${round}.` })
-    assert.equal(verdict.isError, false, verdict.text)
-  }
-
-  const escalated = review()
-  assert.equal(escalated.state, 'escalated')
-  assert.ok(escalated.decisionId)
-  const decision = db.select().from(agentRequests).where(eq(agentRequests.id, escalated.decisionId!)).get()!
-  assert.equal(decision.kind, 'request_decision')
-  assert.equal(decision.conversationId, reviewer)
-  assert.ok(decision.settledAt && !decision.isError, 'Déposée comme celle d’un agent : visible dans « À décider »')
-  // Sans défaut, elle n'a pas d'échéance (#119) : elle attend qu'une personne tranche.
-  assert.equal(decision.expiresAt, null)
-  assert.match(inbox(AUTHOR).at(-1)!.body, /plafond/)
-
-  const blocked = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(blocked.isError, true)
-  const early = await call(reviewer, 'submit_review', { verdict: 'approve', summary: 'ok' })
-  assert.equal(early.isError, true)
-  assert.match(early.text, /pas encore tranché/)
-
-  await decisions.answer('owner', escalated.decisionId!, { option: ESCALATION_OPTIONS.again, text: '' })
-  const extra = await call(reviewer, 'submit_review', { verdict: 'changes', summary: 'Dernière chose.' })
-  assert.equal(extra.isError, false, extra.text)
-  assert.equal(review().state, 'changes')
-  assert.equal(review().maxRounds, 4)
+  pr.state = 'MERGED'
+  await requests.sweep()
+  assert.equal(review().state, 'merged')
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'done')
 })
 
 const PARENT_BRANCH = 'parent/6-jalon-vite'
+
+test('revue : une PR de sous-carte fusionnée à la main referme la revue et termine la carte', async (t) => {
+  const { db, pr, call, review, requests } = await harness(t, { parent: true })
+  pr.base = PARENT_BRANCH
+  await call(AUTHOR, 'request_review', { pr: '42' })
+  assert.equal(review().state, 'reviewing')
+
+  await requests.sweep()
+  assert.equal(review().state, 'reviewing', 'Tant que la PR est ouverte, rien ne bouge')
+
+  pr.state = 'MERGED'
+  await requests.sweep()
+  assert.equal(review().state, 'merged')
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'done')
+})
 
 test('revue : une carte enfant vise la branche de sa parente, que Solera crée et pousse', async (t) => {
   const { db, repo, origin, pr, call, review } = await harness(t, { parent: true })
@@ -361,8 +345,8 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief, /vers `parent\/6-jalon-vite`.*avec `open_pr`/)
-  assert.match(brief, /push_branch/)
+  assert.match(brief, /vers `parent\/6-jalon-vite`/)
+  assert.match(brief, /skill `delivery`.*push_branch.*open_pr.*request_review/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {

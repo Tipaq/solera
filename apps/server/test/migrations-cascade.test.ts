@@ -161,8 +161,111 @@ test('rendre la cadence facultative garde les tâches planifiées et leurs tirs'
   t.after(() => sqlite.close())
   runMigrations(db, MIGRATIONS)
 
-  const task = sqlite.prepare("select cadence, on_demand, worktree_mode, next_run_at from scheduled_tasks where id = 's1'").get()
+  const task = sqlite.prepare("select cadence, on_demand, worktree_mode, next_run_at from actions where id = 's1'").get()
   // Une tâche d'avant se lançait déjà d'un clic, à la racine du projet.
   assert.deepEqual(task, { cadence: '{"kind":"cron","expression":"0 9 * * 1"}', on_demand: 1, worktree_mode: 'root', next_run_at: 5 })
   assert.equal((sqlite.prepare('select count(*) c from scheduled_runs').get() as { c: number }).c, 1)
+})
+
+test('fusionner actions et tâches planifiées garde les lignes, leurs tirs et leurs accords', async (t) => {
+  const dir = await harness(t)
+  const file = join(dir, 'test.sqlite')
+  const before = await migrationsBefore(dir, '0104_fusion_actions_taches')
+
+  // Une instance d'avant : une commande planifiée avec ses passages, une tâche d'agent
+  // avec ses tirs et un accord durable. Les trois tables enfants pointent les deux mères.
+  const first = openDatabase(file)
+  runMigrations(first.db, before)
+  first.sqlite.exec(`
+    INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at)
+      VALUES ('u1', 'alex', 'Alex', '', 0, 1);
+    INSERT INTO projects (id, owner_id, name, workspace_path, visibility, position, created_at)
+      VALUES ('p1', 'u1', 'Projet', '/tmp/p1', 'private', 0, 1);
+    INSERT INTO conversations (id, project_id, user_id, title, agent, config, status, created_at, updated_at)
+      VALUES ('c1', 'p1', 'u1', 'Un fil', 'claude', '{}', 'idle', 1, 1);
+    INSERT INTO project_actions (id, project_id, label, description, kind, command, subdir, url, approved_at, approved_kind, approved_command,
+        on_demand, cadence, schedule_enabled, schedule_max_minutes, last_scheduled_at, next_run_at, stop_cadence, next_stop_at,
+        placement, pinned_branch, agent_conversation_id, created_at, updated_at)
+      VALUES ('a1', 'p1', 'Serveur', 'Le serveur de dev', 'service', 'pnpm dev', 'apps/web', 'http://h:{port}', 7, 'service', 'pnpm dev',
+        0, '{"kind":"interval","minutes":60}', 1, 45, 11, 12, '{"kind":"cron","expression":"0 20 * * 1-5"}', 13,
+        'branch', 'main', 'c1', 2, 3);
+    INSERT INTO action_runs (id, action_id, project_id, trigger, conversation_id, cwd, status, exit_code, started_at, finished_at, excerpt)
+      VALUES ('ar1', 'a1', 'p1', 'click', 'c1', '/tmp/p1', 'succeeded', 0, 5, 6, 'ok');
+    INSERT INTO scheduled_tasks (id, project_id, scope, user_id, name, agent, config, prompt, cadence, on_demand, worktree_mode, overlap_policy,
+        confined, max_duration_minutes, reply_timeout_minutes, enabled, created_by_conversation_id, check_script, check_timeout_seconds,
+        check_approved_at, check_proposed_by, last_run_at, next_run_at, created_at, updated_at)
+      VALUES ('t1', 'p1', 'project', 'u1', 'Veille', 'claude', '{"agent":"claude"}', 'Sonde.', '{"kind":"cron","expression":"0 9 * * 1"}', 0,
+        'new', 'wait', 1, 20, 9, 0, 'c1', 'exit 0', 60, 8, 'c1', 21, 22, 4, 5);
+    INSERT INTO scheduled_runs (id, task_id, conversation_id, trigger, status, scheduled_for, started_at, finished_at, summary, check_exit_code, check_output, check_duration_ms)
+      VALUES ('r1', 't1', 'c1', 'schedule', 'succeeded', 1, 2, 3, 'fait', 0, 'sortie', 40);
+    INSERT INTO scheduled_task_grants (id, task_id, tool_name, match, granted_by, conversation_id, granted_at)
+      VALUES ('g1', 't1', 'Bash', 'ls', 'u1', 'c1', 9);
+  `)
+  first.sqlite.close()
+
+  const { db, sqlite } = openDatabase(file)
+  t.after(() => sqlite.close())
+  runMigrations(db, MIGRATIONS)
+
+  assert.deepEqual(sqlite.prepare('select name from sqlite_master where name in (?, ?)').all('project_actions', 'scheduled_tasks'), [])
+  const row = (id: string) => sqlite.prepare('select * from actions where id = ?').get(id) as Record<string, unknown>
+
+  // La commande : tout ce qu'elle portait, relu et planifié, et rien d'agent.
+  assert.deepEqual(
+    { ...row('a1'), approved_at: undefined },
+    {
+      ...row('a1'),
+      id: 'a1', project_id: 'p1', type: 'command', label: 'Serveur', description: 'Le serveur de dev', kind: 'service', command: 'pnpm dev',
+      subdir: 'apps/web', url: 'http://h:{port}', approved_kind: 'service', approved_command: 'pnpm dev', on_demand: 0,
+      cadence: '{"kind":"interval","minutes":60}', schedule_enabled: 1, schedule_max_minutes: 45, last_scheduled_at: 11, next_run_at: 12,
+      stop_cadence: '{"kind":"cron","expression":"0 20 * * 1-5"}', next_stop_at: 13, placement: 'branch', pinned_branch: 'main',
+      agent_conversation_id: 'c1', agent: null, config: null, prompt: null, created_at: 2, updated_at: 3, approved_at: undefined,
+    },
+  )
+  assert.equal(row('a1').approved_at, 7)
+
+  // La tâche : ses colonnes d'agent, et celles qui ont changé de nom.
+  const task = row('t1')
+  assert.equal(task.type, 'agent')
+  assert.equal(task.label, 'Veille')
+  assert.equal(task.command, '')
+  assert.equal(task.kind, 'task')
+  assert.equal(task.user_id, 'u1')
+  assert.equal(task.agent, 'claude')
+  assert.equal(task.config, '{"agent":"claude"}')
+  assert.equal(task.prompt, 'Sonde.')
+  assert.equal(task.on_demand, 0)
+  assert.equal(task.worktree_mode, 'new')
+  assert.equal(task.overlap_policy, 'wait')
+  assert.equal(task.confined, 1)
+  assert.equal(task.schedule_max_minutes, 20)
+  assert.equal(task.reply_timeout_minutes, 9)
+  assert.equal(task.schedule_enabled, 0)
+  assert.equal(task.agent_conversation_id, 'c1')
+  assert.equal(task.check_script, 'exit 0')
+  assert.equal(task.check_timeout_seconds, 60)
+  assert.equal(task.check_approved_at, 8)
+  assert.equal(task.check_proposed_by, 'c1')
+  assert.equal(task.last_scheduled_at, 21)
+  assert.equal(task.next_run_at, 22)
+  assert.equal(task.approved_at, null)
+
+  // Les enfants sont là, intacts, et pointent la table fusionnée.
+  const runs = sqlite.prepare('select * from action_runs').all() as Record<string, unknown>[]
+  assert.deepEqual(runs.map((run) => [run.id, run.action_id, run.excerpt]), [['ar1', 'a1', 'ok']])
+  const fires = sqlite.prepare('select * from scheduled_runs').all() as Record<string, unknown>[]
+  assert.deepEqual(fires.map((run) => [run.id, run.task_id, run.summary, run.check_output, run.check_duration_ms]), [['r1', 't1', 'fait', 'sortie', 40]])
+  assert.deepEqual(sqlite.prepare('select id, task_id, tool_name, match from scheduled_task_grants').all(), [{ id: 'g1', task_id: 't1', tool_name: 'Bash', match: 'ls' }])
+  assert.deepEqual(sqlite.pragma('foreign_key_check'), [])
+  for (const table of ['action_runs', 'scheduled_runs', 'scheduled_task_grants']) {
+    const targets = (sqlite.pragma(`foreign_key_list(${table})`) as { table: string }[]).map((fk) => fk.table)
+    assert.ok(targets.includes('actions'), `${table} pointe actions`)
+  }
+
+  // La cascade tient toujours : retirer une action emporte ses passages ; une tâche, ses tirs et accords.
+  sqlite.prepare("delete from actions where id = 'a1'").run()
+  sqlite.prepare("delete from actions where id = 't1'").run()
+  for (const table of ['action_runs', 'scheduled_runs', 'scheduled_task_grants']) {
+    assert.equal((sqlite.prepare(`select count(*) c from ${table}`).get() as { c: number }).c, 0, table)
+  }
 })

@@ -1,3 +1,4 @@
+import { manageActionsChange } from './manage-actions-support.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -73,7 +74,10 @@ export function git(cwd: string, ...args: string[]): string {
 // Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`), et ceux nés après
 // le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
 // testé par `branch-broker.test.ts`.
-const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
+// `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
+// `manage_actions` (#771) remplace ces trois outils en mode session, où ils restent appelables sans être annoncés ; le mode global garde `schedule_task`.
+const ACTIONS_MERGED = new Set(['manage_actions', 'list_actions', 'register_action', 'schedule_task'])
+const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'create_card', 'push_branch', 'open_pr'])
 
 /**
  * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le
@@ -85,6 +89,9 @@ export const MERGED: Record<string, string> = {
   write_instructions: 'update_instructions',
   delete_memory: 'write_memory',
   broadcast_session_message: 'send_session_message',
+  find_file_edits: 'list_sessions',
+  count_active_sessions: 'list_sessions',
+  list_worktrees: 'list_sessions',
   remove_action: 'register_action',
   read_ds_page: 'read_component',
 }
@@ -93,7 +100,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session'])
+const REWORDED = new Set([...Object.values(MERGED), 'run_action', 'list_components', 'read_card', 'list_cards', 'start_session', 'read_conversation', 'create_worktree', 'manage_actions', 'request_review'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
@@ -101,6 +108,10 @@ const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_car
  * serveur avant de comparer.
  */
 const REWORDED_TEXT: [RegExp, string][] = [
+  // #786 : les anciens outils d'actions ne sont plus annoncés, les textes renvoient à `manage_actions`.
+  [/register_action en crée une/g, 'manage_actions (type `command`) en crée une'],
+  [/list_actions donne les identifiants/g, '`manage_actions` (type `list`) donne les identifiants'],
+  [/\(voir list_actions\)/g, '(voir manage_actions, type `list`)'],
   [/<- celle de cette conversation/g, '<- celle de cette session'],
   [/\[cette conversation, /g, '[cette session, '],
   [/(Enfants \(la colonne de cette carte se déduit de la leur\) :\n- #1 \[en cours\] Carte 1)\n/g, '$1, 3 session(s)\n'],
@@ -301,7 +312,7 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
   // Le `.mjs` n'avait plus les outils de cartes, sauf `create_card` pour le mode global.
-  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name)).sort()
+  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name) && !(mode === 'session' && (name === 'add_card_note' || ACTIONS_MERGED.has(name)))).sort()
   assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name) && !REWORDED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!
@@ -312,8 +323,37 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
 }
 
 /** Le servi rend ce que rendait l'ancien serveur au même appel, sur le même état. */
+/**
+ * `read_conversation` pose l'état de la session en tête, en mode session comme en mode
+ * global (#788) : l'ancien serveur ne l'avait pas, la parité porte sur le fil qui suit.
+ */
+const withoutState = (text: string) => text.replace(/^État : [\s\S]*?\n\n(?=[^\n]* \| session:)/, '')
+
+/** L'appel du côté servi : `register_action`, `list_actions` et `schedule_task` n'y sont plus des outils (#792), leur geste passe par `manage_actions`. */
+async function servedCall(side: Side, name: string, args: object) {
+  const change = manageActionsChange(name, args)
+  if (!change) return side.served.call(name, args)
+  const result = await side.served.call('manage_actions', { changes: [change] })
+  return { ...result, text: result.text.replace(/^1\. [a-z]+ : /, '') }
+}
+
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)
+  const served = await servedCall(side, name, args)
+  if (name === 'read_conversation' && !served.isError && !legacy.text.startsWith('État : ')) {
+    assert.match(served.text, /^(Toujours au travail.*\n)?État : /, 'read_conversation pose l\'état en tête')
+    served.text = withoutState(served.text)
+  }
+  assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
+  return masked(served)
+}
+
+/**
+ * Un outil fondu qui rend encore ce que rendait l'ancien : l'appel de l'ancien serveur
+ * (`legacyName`) se compare à celui du nouvel outil, avec ses nouveaux arguments.
+ */
+export async function sameMerged(side: Side, legacyName: string, legacyArgs: object, name: string, args: object) {
+  const legacy = await side.legacy.call(legacyName, legacyArgs)
   const served = await side.served.call(name, args)
   assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
   return masked(served)
@@ -332,7 +372,7 @@ export function reviewer(db: Db) {
  * vérifie telle quelle, texte masqué comme pour `sameCall`.
  */
 export async function directCall(side: Side, name: string, args: object, expected: { isError?: boolean; text: string | RegExp }) {
-  const served = await side.served.call(name, args)
+  const served = await servedCall(side, name, args)
   const text = normalized(served.text, side.dir)
   assert.equal(served.isError, expected.isError ?? false, `${name} ${JSON.stringify(args)} : ${served.text}`)
   if (typeof expected.text === 'string') assert.equal(text, expected.text, `${name} ${JSON.stringify(args)}`)

@@ -7,7 +7,7 @@ import {
   cards,
   conversations,
   scheduledRuns,
-  scheduledTasks,
+  actions,
   worktrees,
   type Db,
   type ProjectRow,
@@ -274,13 +274,13 @@ function readFromDb(db: Db, ids: string[], since: number): JournalEntryDto[] {
       status: scheduledRuns.status,
       summary: scheduledRuns.summary,
       conversationId: scheduledRuns.conversationId,
-      name: scheduledTasks.name,
-      projectId: scheduledTasks.projectId,
+      name: actions.label,
+      projectId: actions.projectId,
     })
     .from(scheduledRuns)
-    .innerJoin(scheduledTasks, eq(scheduledTasks.id, scheduledRuns.taskId))
+    .innerJoin(actions, eq(actions.id, scheduledRuns.taskId))
     .where(
-      and(inArray(scheduledTasks.projectId, ids), gte(scheduledRuns.startedAt, since)),
+      and(inArray(actions.projectId, ids), gte(scheduledRuns.startedAt, since)),
     )
     .all()
 

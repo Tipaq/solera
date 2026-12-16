@@ -3,8 +3,8 @@ import { Suspense, lazy, useState } from 'react'
 import { Button } from '@solera/ui'
 import type { ToolItem } from '../../lib/chat-fold'
 import { useTranslate } from '../../lib/i18n'
-import { useSchedules } from '../../lib/schedules'
-import { scheduledTaskIdOf } from '../../lib/solera-tools'
+import { useActions } from '../../lib/actions'
+import { scheduledTaskIdsOf } from '../../lib/solera-tools'
 import { outputText } from '../../lib/tool-payload'
 
 /** Hors du paquet d'entrée (#128) : chargé quand le bandeau paraît, pas au démarrage. */
@@ -21,13 +21,22 @@ const CheckApprovalDialog = lazy(() =>
  * sache. L'état se relit sur la tâche elle-même : validé ailleurs, le bandeau le dit.
  */
 export function ScheduleApprovalStrip({ tool }: { tool: ToolItem }) {
+  return (
+    <>
+      {scheduledTaskIdsOf(outputText(tool.output)).map((id) => (
+        <TaskApprovalStrip key={id} taskId={id} />
+      ))}
+    </>
+  )
+}
+
+function TaskApprovalStrip({ taskId }: { taskId: string }) {
   const t = useTranslate()
   const [open, setOpen] = useState(false)
-  const { data: schedules } = useSchedules()
-  const taskId = scheduledTaskIdOf(outputText(tool.output))
-  const task = taskId ? schedules?.find((entry) => entry.id === taskId) : undefined
+  const { data: actions } = useActions()
+  const task = actions?.find((entry) => entry.id === taskId)
   // Tâche supprimée, ou script retiré depuis : il n'y a plus rien à valider ici.
-  if (!task?.check) return null
+  if (task?.type !== 'agent' || !task.check) return null
 
   if (task.check.approved) {
     return (

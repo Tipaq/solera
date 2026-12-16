@@ -1,5 +1,5 @@
-import { eq } from 'drizzle-orm'
-import { apiTaskOptions, conversations, scheduledTasks, type Db } from '@solera/db'
+import { and, eq } from 'drizzle-orm'
+import { apiTaskOptions, conversations, actions, type Db } from '@solera/db'
 import {
   DEFAULT_REPLY_TIMEOUT_MINUTES,
   effectiveReplyTimeoutMinutes,
@@ -67,9 +67,9 @@ export function replyTimeoutMs(db: Db, conversationId: string): number {
   if (!row?.autonomous) return 0
   const task = row.scheduleId
     ? db
-        .select({ replyTimeoutMinutes: scheduledTasks.replyTimeoutMinutes, maxDurationMinutes: scheduledTasks.maxDurationMinutes })
-        .from(scheduledTasks)
-        .where(eq(scheduledTasks.id, row.scheduleId))
+        .select({ replyTimeoutMinutes: actions.replyTimeoutMinutes, maxDurationMinutes: actions.scheduleMaxMinutes })
+        .from(actions)
+        .where(and(eq(actions.id, row.scheduleId), eq(actions.type, 'agent')))
         .get()
     : undefined
   return (task ? effectiveReplyTimeoutMinutes(task) : DEFAULT_REPLY_TIMEOUT_MINUTES) * 60_000

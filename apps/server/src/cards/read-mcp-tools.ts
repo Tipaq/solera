@@ -186,6 +186,18 @@ interface CardRow extends CardState {
   parentDueAt: number | null
   issueUrl: string | null
   issueState: string | null
+  /** La branche de la carte mère, et sa PR vers la branche par défaut. */
+  branch: string | null
+  branchPrNumber: number | null
+  branchPrMergedAt: number | null
+}
+
+/** La PR d'une carte enfant, vers la branche de sa parente, et où en est sa revue. */
+interface CardReview {
+  prNumber: number
+  branch: string
+  base: string
+  state: string
 }
 
 function readCard(db: Db, projectId: string, number: number) {
@@ -193,7 +205,8 @@ function readCard(db: Db, projectId: string, number: number) {
     SELECT c.id, c.number, c.title, c.column AS "column", c.description, c.due_at AS dueAt,
            c.accepted_at AS acceptedAt, c.to_clarify_since AS toClarifySince,
            m.number AS parentNumber, m.title AS parentTitle, m.column AS parentColumn, m.due_at AS parentDueAt,
-           i.url AS issueUrl, i.state AS issueState
+           i.url AS issueUrl, i.state AS issueState,
+           c.branch AS branch, c.branch_pr_number AS branchPrNumber, c.branch_pr_merged_at AS branchPrMergedAt
     FROM cards AS c
     LEFT JOIN cards AS m ON m.id = c.parent_id
     LEFT JOIN card_issues AS i ON i.card_id = c.id
@@ -208,6 +221,9 @@ function readCard(db: Db, projectId: string, number: number) {
              v.background_count AS background, v.loop_count AS loops, v.updated_at AS updatedAt, w.name AS worktree
       FROM conversations AS v LEFT JOIN worktrees AS w ON w.id = v.worktree_id
       WHERE v.card_id = ${id} ORDER BY v.created_at LIMIT ${CARD_LIST_LIMIT}`),
+    reviews: db.all<CardReview>(sql`
+      SELECT pr_number AS prNumber, branch, base, state
+      FROM card_reviews WHERE card_id = ${id} ORDER BY created_at LIMIT ${CARD_LIST_LIMIT}`),
     // Le nombre de sessions de chaque étape : c'est ce qui dit à la session mère si une
     // étape a déjà la sienne, ou si elle peut la faire elle-même (`cards/steps.ts`).
     children: db.all<Link & { sessions: number }>(sql`
@@ -253,6 +269,17 @@ function readCard(db: Db, projectId: string, number: number) {
       LEFT JOIN users AS u ON u.id = n.user_id
       WHERE n.card_id = ${id} ORDER BY n.created_at LIMIT ${CARD_LIST_LIMIT}`),
   }
+}
+
+const REVIEW_STATE_WORDS: Record<string, string> = {
+  reviewing: 'en revue',
+  changes: "l'auteur corrige",
+  approved: 'revue au vert',
+  closed: 'close',
+  to_merge: 'au vert, à fusionner',
+  merging: 'en cours de fusion',
+  merged: 'fusionnée',
+  merge_failed: 'fusion échouée',
 }
 
 type FullCard = NonNullable<ReturnType<typeof readCard>>
@@ -309,6 +336,19 @@ function renderCard(card: FullCard, conversationId: string): string {
     parts.push("Aucune session n'a encore travaillé sur cette carte.")
   }
 
+  const branch: string[] = []
+  if (card.branch) {
+    const pr =
+      card.branchPrNumber === null
+        ? 'pas encore de PR'
+        : `PR #${card.branchPrNumber} ${card.branchPrMergedAt === null ? 'ouverte' : 'fusionnée'}`
+    branch.push(`Branche de cette carte mère : ${card.branch}, ${pr}.`)
+  }
+  for (const review of card.reviews) {
+    branch.push(`PR #${review.prNumber} : ${review.branch} vers ${review.base}, ${REVIEW_STATE_WORDS[review.state] ?? review.state}.`)
+  }
+  if (branch.length > 0) parts.push(branch.join('\n'))
+
   if (card.notes.length > 0) {
     const lines = card.notes.map((note) => {
       const who = note.userName
@@ -335,7 +375,7 @@ function renderCard(card: FullCard, conversationId: string): string {
 export const readCardTool = defineTool({
   name: 'read_card',
   description:
-    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges et complètes la description seul (update_cards), et tu ranges jusqu'à « terminé » ses étapes qui n'ont pas de session à elles ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : update_cards en dépose la demande, qu'un clic tranche.",
+    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée avec leur worktree et leur branche, l'état de sa PR et de sa revue, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges et complètes la description seul (`write_cards` (type `update`)), et tu ranges jusqu'à « terminé » ses étapes qui n'ont pas de session à elles ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (`write_cards` (type `relate`)). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : `write_cards` (type `update`) en dépose la demande, qu'un clic tranche.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({

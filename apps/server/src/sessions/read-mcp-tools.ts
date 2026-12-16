@@ -5,31 +5,28 @@ import { sessionReference } from '@solera/protocol'
 import { gitResult } from '../git/exec.js'
 import { allowedProjectIds } from '../http/v1/access.js'
 import { globalCaller, globalVariant, visibleProjects } from '../mcp/global.js'
-import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
+import { performRequest } from '../mcp/requests.js'
+import { defineTool, listedAs, projectScope, projectSession, toolText, type McpMode, type McpToolContext } from '../mcp/tools.js'
 import { ago } from '../text.js'
 import { describeActivity, isWorking, WORKING_SQL, type Activity } from './activity-text.js'
 
 /**
- * Ce que font les autres sessions du projet, servi par le serveur (ADR 0004) :
- * `list_sessions`, `find_file_edits` et `count_active_sessions`, avec les noms,
- * paramètres et textes de l'ancien serveur MCP.
+ * Ce que font les autres sessions du projet, servi par le serveur (ADR 0004) : un seul
+ * outil, `list_sessions`, avec trois autres regards sur les mêmes lignes : `file` (qui a
+ * modifié ce fichier), `count` (combien travaillent sur l'instance) et `worktrees` (les
+ * arbres du projet, avec ou sans session).
  */
 
 /**
- * Fenêtre par défaut de `list_sessions` : « qui travaille en ce moment », la question
- * posée dans la plupart des cas. Un modèle qui veut la journée demande 1440 de lui-même.
+ * La seule fenêtre de l'outil : « récemment » pour les sessions comme pour les éditions.
+ * Assez large pour qu'une modification non commitée, qui reste dans l'arbre après la fin
+ * de la session qui l'a faite, s'explique encore ; les sessions qui travaillent sortent
+ * quelle que soit la fenêtre.
  */
-const RECENT_MINUTES = 15
+const RECENT_MINUTES = 120
 
 /** Plafond de `list_sessions`. */
 const SESSION_LIMIT = 50
-
-/**
- * Fenêtre par défaut de `find_file_edits`, plus large : une modification non commitée
- * reste dans l'arbre après la fin de la session qui l'a faite. Bornée quand même, le
- * journal gardant aussi les éditions commitées depuis des jours.
- */
-const EDIT_MINUTES = 120
 
 /** Plafond de couples session-fichier rendus, annoncé quand il mord. */
 const EDIT_ROW_LIMIT = 40
@@ -60,6 +57,8 @@ interface SessionScope {
   projectIds: string[]
   /** Le compte dont les fils libres s'ajoutent, ou null. */
   freeThreadsOf: string | null
+  /** Le projet de l'appel, que `file`, `worktrees` et le décompte regardent ; null pour tous les projets d'un compte. */
+  here: string | null
   /** La session qui demande, exclue ; vide hors session. */
   conversationId: string
 }
@@ -125,23 +124,101 @@ async function renderSessions(rows: SessionRow[], withinMinutes: number, view: S
   return `${rows.length} session(s), fenêtre de ${withinMinutes} min :\n${lines.join('\n')}`
 }
 
+const listSessionsSchema = z.object({
+  within_minutes: integer(
+    "Fenêtre de « récemment », en minutes, pour les sessions comme pour les modifications de fichiers. 120 par défaut. Les sessions qui travaillent en ce moment sont rendues quelle que soit la fenêtre.",
+  ),
+  file: z
+    .string()
+    .describe(
+      "Chemin d'un fichier, relatif au répertoire de travail : dit quelle autre session de cet arbre l'a modifié, et ce qu'elle fait maintenant. À défaut de correspondance exacte, un fichier de même nom ailleurs est rendu, avec son chemin réel. `*` pour tous les fichiers récemment modifiés par les autres sessions du même arbre.",
+    )
+    .optional(),
+  count: z
+    .boolean()
+    .describe(
+      "Ne rendre que des nombres, sur toute l'instance et non sur le seul projet : combien de sessions travaillent. Sert à décider s'il est sûr de redémarrer le service Solera, ce qui tue tous les process CLI en cours, y compris celui de cette session.",
+    )
+    .optional(),
+  worktrees: z
+    .boolean()
+    .describe(
+      "Rendre les worktrees du projet plutôt que les sessions, y compris ceux créés hors de Solera et ceux sans session : leur état par rapport à la branche par défaut (non commité, à fusionner, fusionné, sans travail encore, introuvable, illisible) et les sessions qui y travaillent. Sert avant create_worktree, pour reprendre un arbre existant.",
+    )
+    .optional(),
+})
+
+type ListSessionsArgs = z.output<typeof listSessionsSchema>
+
+/** Un seul regard par appel : les trois modes ne se combinent pas. */
+function listSessionsMode(args: ListSessionsArgs): 'sessions' | 'file' | 'count' | 'worktrees' | string {
+  const asked = [args.file?.trim() ? 'file' : null, args.count ? 'count' : null, args.worktrees ? 'worktrees' : null].filter(Boolean)
+  if (asked.length > 1) return `Les paramètres ${asked.map((name) => `\`${name}\``).join(', ')} ne se combinent pas : un regard par appel.`
+  return asked[0] ?? 'sessions'
+}
+
+/**
+ * La description de `list_sessions`, une phrase après l'autre : ce que les deux modes disent
+ * pareil est écrit une fois, ce qui tient à l'appelant (une session de ce projet, ou un
+ * client qui voit tous les projets du jeton) est choisi ici.
+ */
+function describeListSessions(mode: McpMode): string {
+  const global = mode === 'global'
+  return [
+    global
+      ? "Liste les sessions qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche."
+      : 'Liste les sessions de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés.',
+    global
+      ? "Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà."
+      : "Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre session peut l'avoir laissé sur sa propre branche.",
+    global
+      ? 'Avec `file`, dit quelle session a modifié un fichier du projet ;'
+      : "Avec `file`, dit qui a modifié un fichier : appelle-le quand tu trouves dans l'arbre des modifications que tu n'as pas faites, avant de les annuler ou de les contourner, car elles viennent souvent d'une session qui travaille encore sur le même arbre.",
+    global
+      ? 'avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l\'instance.'
+      : 'Avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l\'instance.',
+  ].join(' ')
+}
+
 export const listSessionsTool = defineTool({
   name: 'list_sessions',
-  description:
-    "Liste les sessions de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés. Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre session peut l'avoir laissé sur sa propre branche.",
+  description: describeListSessions('session'),
   family: 'soleraMcp',
   offered: projectSession,
-  schema: z.object({
-    within_minutes: integer(
-      "Fenêtre de « récemment », en minutes. 15 par défaut. Élargir à 1440 pour voir le travail de la journée. Les sessions qui travaillent en ce moment sont rendues quelle que soit la fenêtre.",
-    ),
-  }),
-  handler: async (args, ctx) => {
-    const within = window(args.within_minutes, RECENT_MINUTES)
+  schema: listSessionsSchema,
+  handler: (args, ctx) => {
     const { projectId, conversationId } = projectScope(ctx)
-    return toolText(await renderSessions(listSessions(ctx.app.db, { projectIds: [projectId], freeThreadsOf: null, conversationId }, within), within))
+    return runListSessions(args, ctx, { projectIds: [projectId], here: projectId, freeThreadsOf: null, conversationId }, 'session')
   },
 })
+
+async function runListSessions(args: ListSessionsArgs, ctx: McpToolContext, scope: SessionScope, view: SessionsView) {
+  const mode = listSessionsMode(args)
+  const within = window(args.within_minutes, RECENT_MINUTES)
+  const { db } = ctx.app
+  switch (mode) {
+    case 'sessions':
+      return toolText(await renderSessions(listSessions(db, scope, within), within, view))
+    case 'file': {
+      if (!scope.here) return toolText('Le paramètre `project` est requis avec `file`.', true)
+      const edits = { projectId: scope.here, conversationId: scope.conversationId }
+      const asked = args.file!.trim()
+      const path = asked === '*' ? null : asked.replace(/^\.\//, '')
+      let rows = queryEdits(db, edits, { path, byName: false, withinMinutes: within })
+      // Repli et non cumul : tant qu'un chemin exact répond, un homonyme ailleurs n'est que du bruit.
+      if (rows.length === 0 && path) rows = queryEdits(db, edits, { path: path.split('/').pop()!, byName: true, withinMinutes: within })
+      const older = rows.length === 0 ? oldestOutsideWindow(db, edits, { path, byName: false, withinMinutes: within }) : null
+      return toolText(renderFileEdits(rows, path, within, older))
+    }
+    case 'count':
+      return toolText(renderCount(countActiveSessions(db, { projectId: scope.here, conversationId: scope.conversationId })))
+    case 'worktrees':
+      if (!scope.here) return toolText('Le paramètre `project` est requis avec `worktrees`.', true)
+      return performRequest(ctx, 'list_worktrees', {})
+    default:
+      return toolText(mode, true)
+  }
+}
 
 /**
  * En mode global sans `project`, tous les projets du compte, et ses fils libres quand
@@ -149,20 +226,19 @@ export const listSessionsTool = defineTool({
  */
 export const listSessionsGlobalTool = globalVariant(listSessionsTool, {
   project: 'optional',
-  omitted: 'Omettre pour tous tes projets.',
-  description:
-    "Liste les sessions qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà.",
+  omitted: 'Omettre pour tous tes projets ; `file` et `worktrees` demandent un projet.',
+  description: describeListSessions('global'),
   handler: async (args, ctx) => {
     const caller = globalCaller(ctx)
-    const within = window(args.within_minutes, RECENT_MINUTES)
     const scope: SessionScope = ctx.project
-      ? { projectIds: [ctx.project], freeThreadsOf: null, conversationId: '' }
+      ? { projectIds: [ctx.project], here: ctx.project, freeThreadsOf: null, conversationId: '' }
       : {
           projectIds: visibleProjects(ctx, caller).map((row) => row.id),
+          here: null,
           freeThreadsOf: allowedProjectIds(caller.token).length === 0 ? caller.user.id : null,
           conversationId: '',
         }
-    return toolText(await renderSessions(listSessions(ctx.app.db, scope, within), within, ctx.project ? 'project' : 'everywhere'))
+    return runListSessions(args, ctx, scope, ctx.project ? 'project' : 'everywhere')
   },
 })
 
@@ -290,37 +366,6 @@ function renderBySession(rows: EditRow[]) {
   })
 }
 
-export const findFileEditsTool = defineTool({
-  name: 'find_file_edits',
-  description:
-    "Dit quelle autre session a modifié un fichier, et ce qu'elle fait maintenant. Appelle cet outil quand tu trouves dans l'arbre de travail des modifications que tu n'as pas faites, avant de les annuler, de les contourner ou d'abandonner le tour : elles viennent souvent d'une session qui travaille en ce moment sur le même arbre, et la réponse dit si elle est encore active. Sans `path`, rend les fichiers récemment modifiés par les autres sessions du même arbre.",
-  family: 'soleraMcp',
-  offered: projectSession,
-  schema: z.object({
-    path: z
-      .string()
-      .describe(
-        "Chemin du fichier, relatif au répertoire de travail. À défaut de correspondance exacte, un fichier de même nom ailleurs est rendu, avec son chemin réel. Omettre pour voir tous les fichiers récemment modifiés.",
-      )
-      .optional(),
-    within_minutes: integer(
-      "Fenêtre de recherche, en minutes. 120 par défaut. Élargir si la réponse est vide alors qu'une modification inexpliquée est bien là : les éditions restent dans le journal indéfiniment, mais celles d'hier n'expliquent en général plus l'état de l'arbre.",
-    ),
-  }),
-  handler: (args, ctx) => {
-    const scope = projectScope(ctx)
-    const { db } = ctx.app
-    const path = args.path?.trim() ? args.path.trim() : null
-    const withinMinutes = window(args.within_minutes, EDIT_MINUTES)
-    const exact = path ? path.replace(/^\.\//, '') : null
-    let rows = queryEdits(db, scope, { path: exact, byName: false, withinMinutes })
-    // Repli et non cumul : tant qu'un chemin exact répond, un homonyme ailleurs n'est que du bruit.
-    if (rows.length === 0 && exact) rows = queryEdits(db, scope, { path: exact.split('/').pop()!, byName: true, withinMinutes })
-    const older = rows.length === 0 ? oldestOutsideWindow(db, scope, { path: exact, byName: false, withinMinutes }) : null
-    return toolText(renderFileEdits(rows, path, withinMinutes, older))
-  },
-})
-
 /**
  * Décompte sur toute l'instance, pour la seule question qui justifie d'en sortir :
  * peut-on redémarrer le service. Des nombres et rien d'autre.
@@ -357,17 +402,4 @@ function renderCount(state: ReturnType<typeof countActiveSessions>): string {
   return `${parts.join(', ')}. Un redémarrage du service les coupe toutes.${awaiting}`
 }
 
-export const countActiveSessionsTool = defineTool({
-  name: 'count_active_sessions',
-  description:
-    "Compte, sur toute l'instance et non plus sur le seul projet, les sessions en train de travailler. Sert à décider s'il est sûr de redémarrer le service Solera, ce qui tue tous les process CLI en cours, y compris celui de cette session. Ne rend que des nombres : ni titres, ni projets, ni contenu.",
-  family: 'soleraMcp',
-  offered: projectSession,
-  schema: z.object({}),
-  handler: (_args, ctx) =>
-    toolText(renderCount(countActiveSessions(ctx.app.db, ctx.caller.kind === 'global' ? { projectId: null, conversationId: '' } : projectScope(ctx)))),
-})
-
-export const countActiveSessionsGlobalTool = globalVariant(countActiveSessionsTool, { project: 'none' })
-
-export const SESSION_READ_TOOLS = [listSessionsTool, findFileEditsTool, countActiveSessionsTool]
+export const SESSION_READ_TOOLS = [listSessionsTool]

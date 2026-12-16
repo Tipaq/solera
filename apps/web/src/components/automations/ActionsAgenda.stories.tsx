@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import type { ActionRunDto, ProjectActionDto, ScheduleCadence, ScheduledRunDto, ScheduledTaskDto } from '@solera/protocol'
 import type { AgendaScope } from '../../lib/agenda-layout'
-import { fromAction, fromTask, type ActionInput, type Automation, type TaskInput } from '../../lib/automations'
+import { automationOf, type Automation } from '../../lib/automations'
 import { ActionsAgenda } from './ActionsAgenda'
 
 /** Mercredi 11 novembre 2026, 10:00 à Paris : les captures ne bougent pas avec l'horloge. */
@@ -13,9 +13,9 @@ const MIN = 60_000
 const at = (day: number, hour: number, minute = 0) => Date.UTC(2026, 10, day, hour - 1, minute)
 const cron = (expression: string): ScheduleCadence => ({ kind: 'cron', expression })
 
-function action(id: string, extra: Partial<ActionInput>): Automation {
-  return fromAction({
-    id, projectId: 'p-nimbus', label: id, description: null, kind: 'task', command: './scripts/backup.sh', subdir: null,
+function action(id: string, extra: Partial<ProjectActionDto>): Automation {
+  return automationOf({
+    type: 'command', id, projectId: 'p-nimbus', label: id, description: null, kind: 'task', command: './scripts/backup.sh', subdir: null,
     url: null, placement: 'follow', pinnedBranch: null, status: 'approved', agentConversationId: null, agentConversationTitle: null,
     createdAt: NOW, updatedAt: NOW, service: null, lastRun: null, runs: [], approved: null, onDemand: false, ...extra,
   } as ProjectActionDto)
@@ -26,9 +26,9 @@ const cmdRun = (id: string, startedAt: number, minutes: number, exitCode: number
   status: exitCode === 0 ? 'succeeded' : 'failed', exitCode, startedAt, finishedAt: startedAt + minutes * MIN,
 })
 
-function task(id: string, extra: Partial<TaskInput>): Automation {
-  return fromTask({
-    id, projectId: 'p-nimbus', userId: 'u1', name: id, agent: 'claude', config: {} as ScheduledTaskDto['config'],
+function task(id: string, extra: Partial<ScheduledTaskDto>): Automation {
+  return automationOf({
+    type: 'agent', id, projectId: 'p-nimbus', userId: 'u1', name: id, agent: 'claude', config: {} as ScheduledTaskDto['config'],
     prompt: 'Passe en revue les dépendances.', cadence: cron('0 3 * * *'), executionMode: 'fresh', overlapPolicy: 'skip',
     confined: null, maxDurationMinutes: 30, enabled: true, lastRunAt: null, nextRunAt: null, createdAt: NOW, updatedAt: NOW,
     runs: [], check: null, ...extra,
@@ -48,7 +48,7 @@ const REVIEW = task('t-review', {
 const BACKUP = action('a-backup', {
   label: 'Sauvegarde', schedule: { cadence: cron('10 3 * * 1,3,5'), enabled: true, nextRunAt: null },
   runs: [cmdRun('bk2', at(11, 3, 10), 25, 0), cmdRun('bk1', at(9, 3, 10), 31, 0)],
-} as Partial<ActionInput>)
+} as Partial<ProjectActionDto>)
 const MORNING = task('t-morning', {
   name: 'Rapport du matin', agent: 'codex', cadence: cron('45 8 * * 1-5'),
   runs: [agentRun('mo3', at(11, 8, 45), 6), agentRun('mo2', at(10, 8, 45), 41, 'timed_out'), agentRun('mo1', at(9, 8, 45), 7)],
@@ -63,11 +63,11 @@ const TRIAGE = task('t-triage', {
 const PURGE = action('a-purge', {
   label: 'Purge des journaux', command: 'pnpm logs:purge', schedule: { cadence: cron('30 22 * * *'), enabled: false, nextRunAt: null },
   runs: [cmdRun('pu2', at(10, 22, 30), 4, 1), cmdRun('pu1', at(9, 22, 30), 4, 1)],
-} as Partial<ActionInput>)
+} as Partial<ProjectActionDto>)
 const DEV = action('a-dev', {
   label: 'Serveur de dev', kind: 'service', command: 'pnpm dev', onDemand: true,
   service: { unit: 'solera-app-action-a-dev.service', state: 'active', cwd: '/srv/nimbus', ports: [5173], startedAt: NOW - 2 * 60 * MIN, served: null },
-} as Partial<ActionInput>)
+} as Partial<ProjectActionDto>)
 
 const BUSY = [REVIEW, BACKUP, MORNING, SECURITY, TRIAGE, PURGE, DEV]
 

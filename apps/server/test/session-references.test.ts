@@ -100,5 +100,5 @@ test('read_conversation accepte la forme session:<id> et la rappelle en tête du
   const { db, dbPath } = await harness(t)
   const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: PROJECT, conversationId: 'moi' }))
   const thread = (await session.call('read_conversation', { id: sessionReference(CITED) })).text
-  assert.match(thread, new RegExp(`^Refonte de la sidebar \\| session:${CITED} `))
+  assert.match(thread, new RegExp(`\\n\\nRefonte de la sidebar \\| session:${CITED} `))
 })

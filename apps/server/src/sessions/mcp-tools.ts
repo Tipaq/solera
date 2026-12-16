@@ -3,8 +3,7 @@ import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
 import { loadTaskForToken } from '../http/v1/access.js'
 import { globalVariant } from '../mcp/global.js'
 import { originOf, performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
-import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
+import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText, type McpMode, type McpToolContext } from '../mcp/tools.js'
 
 /**
  * Les outils MCP qui lancent, nomment et pilotent des sessions, servis par le serveur
@@ -13,17 +12,40 @@ import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 const AGENTS = ['claude', 'codex', 'opencode', 'grok'] as const
 
+/**
+ * La description de `start_session` : ce que la nouvelle session est et ce qu'elle démarre
+ * avec se dit pareil des deux côtés ; la session sait quand lancer, et comment reprendre
+ * (`notify_when_done`), le client extérieur lit la réponse (`read_conversation`).
+ */
+function describeStartSession(mode: McpMode): string {
+  const global = mode === 'global'
+  return [
+    `Lance une nouvelle session Solera dans ${global ? 'un projet' : 'ce projet'}, que l'utilisateur suit et reprend comme les autres.`,
+    global
+      ? ''
+      : "Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec `write_cards` (type `create`). Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça.",
+    global
+      ? 'La session ne connaît rien de ce qui précède : `prompt` doit se suffire.'
+      : 'La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire.',
+    'Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes.',
+    global
+      ? 'Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.'
+      : 'Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export const startSessionTool = defineTool({
   name: 'start_session',
-  description:
-    "Lance une nouvelle session Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
+  description: describeStartSession('session'),
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     prompt: z
       .string()
       .describe(
-        `La mission, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ton historique.`,
+        `La mission, en markdown. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ton historique.`,
       ),
     title: z.string().describe('Titre de la session dans Solera. Omettre pour le laisser venir de la mission.').optional(),
     agent: z.enum(AGENTS).describe('CLI de la session. Omettre pour le même que le tien.').optional(),
@@ -60,12 +82,6 @@ export const startSessionTool = defineTool({
   handler: (args, ctx) => {
     const prompt = args.prompt.trim()
     if (!prompt) return toolText('Le paramètre `prompt` est requis.', true)
-    if (prompt.length > MAX_LAUNCH_PROMPT_CHARS) {
-      return toolText(
-        `Mission trop longue (${prompt.length} caractères, ${MAX_LAUNCH_PROMPT_CHARS} au plus). Mets le détail dans un fichier et cite-le.`,
-        true,
-      )
-    }
     return performRequest(ctx, 'start_session', args)
   },
 })
@@ -95,18 +111,12 @@ export const renameSessionTool = defineTool({
     }),
   }),
   handler: (args, ctx) => {
-    // Revalidé par le service ; ici, pour que le modèle lise tout de suite quoi corriger.
-    const title = args.title.trim()
-    if (!title || title.length > MAX_SESSION_TITLE_CHARS || /[\u0000-\u001f\u007f]/u.test(title)) {
-      return toolText(`Le paramètre \`title\` est un titre sur une ligne, de 1 à ${MAX_SESSION_TITLE_CHARS} caractères.`, true)
-    }
-    return performRequest(ctx, 'rename_session', { title })
+    // Le service valide le titre et dit quoi corriger.
+    return performRequest(ctx, 'rename_session', { title: args.title.trim() })
   },
 })
 
 // --- Mode global : les gestes d'un compte sur une de ses sessions ---------------------
-
-const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'
 
 /**
  * La session visée, si elle est au compte et que le jeton l'atteint : sinon le refus, dans
@@ -125,7 +135,7 @@ function ownSession(ctx: McpToolContext, id: string) {
 }
 
 /** La session d'un geste, ou le texte qui la refuse. */
-function gestureTarget(ctx: McpToolContext, id: string) {
+export function gestureTarget(ctx: McpToolContext, id: string) {
   const target = ownSession(ctx, id)
   if (!target) return { refusal: toolText(`Aucune session « ${id} » à toi. list_sessions donne celles qui existent.`, true) }
   if (target.archivedAt !== null) {
@@ -133,28 +143,6 @@ function gestureTarget(ctx: McpToolContext, id: string) {
   }
   return { target }
 }
-
-export const sendSessionMessageGlobalTool = defineTool({
-  name: 'send_session_message',
-  mode: 'global',
-  description:
-    "Écrit à une de tes sessions, comme si tu le tapais dans Solera : glissé dans son tour si elle travaille et que son CLI le permet, mis en file pour la fin du tour sinon ; une session au repos reprend avec son contexte. Pour une mission neuve, préfère start_session. Enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
-  family: 'soleraMcp',
-  schema: z.object({
-    to: z.string().describe(SESSION_ID_DESCRIPTION),
-    body: z.string().describe(`Le message, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus.`),
-  }),
-  handler: (args, ctx) => {
-    const { target, refusal } = gestureTarget(ctx, args.to)
-    if (!target) return refusal
-    const body = args.body.trim()
-    if (!body) return toolText('Le paramètre `body` est requis.', true)
-    if (body.length > MAX_LAUNCH_PROMPT_CHARS) {
-      return toolText(`Message trop long (${body.length} caractères, ${MAX_LAUNCH_PROMPT_CHARS} au plus).`, true)
-    }
-    return performRequest(ctx, 'message_session', { session: target.id, body }, originOf(ctx.caller, target.projectId))
-  },
-})
 
 export const interruptSessionTool = defineTool({
   name: 'interrupt_session',
@@ -205,8 +193,7 @@ export const SESSION_TOOLS = [startSessionTool, listModelsTool, renameSessionToo
  */
 export const startSessionGlobalTool = globalVariant(startSessionTool, {
   project: 'required',
-  description:
-    "Lance une nouvelle session Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+  description: describeStartSession('global'),
 })
 
 export const listModelsGlobalTool = globalVariant(listModelsTool, { project: 'required' })

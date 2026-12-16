@@ -35,7 +35,7 @@ import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import type { WebhookService } from '../src/webhooks/service.js'
-import { directCall, harness as sideBySide, sameCall } from './mcp-legacy-responses.js'
+import { directCall, harness as sideBySide, sameCall, sameMerged } from './mcp-legacy-responses.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**
@@ -146,7 +146,7 @@ test('le catalogue global : list_projects, un paramètre project, et rien de ce 
   ]) {
     assert.ok(!names.includes(absent), absent)
   }
-  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'read_memory', 'start_session']) {
+  for (const present of ['read_conversation', 'send_session_message', 'interrupt_session', 'reply_session', 'read_memory', 'write_memory', 'start_session']) {
     assert.ok(names.includes(present), present)
   }
 
@@ -230,8 +230,9 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   await call('write_memory', { project: 'alpha', file: 'port.md', content: 'Port 4242.' })
   assert.equal(await readFile(join(dir, 'memory', 'threads', 'owner', 'qui.md'), 'utf8'), '---\nname: qui\ndescription: Tim\n---\nTim.')
   assert.ok(existsSync(join(dir, 'memory', 'projects', 'alpha', 'port.md')))
-  assert.match((await call('read_memory', {})).text, /de ton compte/)
-  assert.match((await call('read_memory', { project: 'alpha' })).text, /du projet/)
+  // Hors session, rien ne lit le dossier : `read_memory` rend l'index et les notes (#790).
+  assert.match((await call('read_memory', {})).text, /MEMORY\.md[\s\S]*Notes : qui\.md/)
+  assert.equal((await call('read_memory', { project: 'alpha', file: 'port.md' })).text, 'Port 4242.')
 })
 
 test('dans un projet partagé, un membre lit et agit comme dans l’interface, mais SOLERA.md et la mémoire restent au propriétaire', async (t) => {
@@ -245,7 +246,6 @@ test('dans un projet partagé, un membre lit et agit comme dans l’interface, m
 
   // Les lectures restent ouvertes.
   assert.match((await guest.call('read_instructions', { project: 'alpha' })).text, /Tests en français/)
-  assert.match((await guest.call('read_memory', { project: 'alpha' })).text, /port\.md/)
   assert.match((await guest.call('read_card', { project: 'alpha', number: 1 })).text, /Première carte/)
 
   // SOLERA.md et la mémoire : `assertOwner`, comme leurs routes.
@@ -292,6 +292,16 @@ test('list_sessions sans projet couvre tous les projets du compte et ses fils li
 
   // Un jeton borné à des projets ne voit pas les fils libres.
   assert.doesNotMatch((await client('owner', ['gamma', 'alpha']).call('list_sessions', {})).text, /session libre/)
+})
+
+test('list_sessions : un regard par appel, et file et worktrees veulent un projet', async (t) => {
+  const { call } = await harness(t)
+  assert.match((await call('list_sessions', { file: 'a.ts', count: true })).text, /ne se combinent pas/)
+  assert.match((await call('list_sessions', { file: 'a.ts' })).text, /`project` est requis avec `file`/)
+  assert.match((await call('list_sessions', { worktrees: true })).text, /`project` est requis avec `worktrees`/)
+  assert.match((await call('list_sessions', { count: true })).text, /session/)
+  assert.match((await call('send_session_message', { to: 'all', body: 'x' })).text, /Une annonce n'existe qu'entre sessions/)
+  assert.match((await call('send_session_message', { to: 'a', body: 'x'.repeat(4001) })).text, /Aucune session|trop long/)
 })
 
 test('read_conversation pose l’état en tête, sollicitation comprise, et se lit dans un projet partagé', async (t) => {
@@ -437,13 +447,13 @@ test('mode global : les mêmes réponses que l’ancien serveur, outil par outil
   assert.match((await sameCall(h.global, 'list_projects', {})).text, /Projet \(id project\).*1 session\(s\) en train de travailler/)
   for (const project of [undefined, '', 'projet', 'PROJ', 'inconnu']) {
     await sameCall(h.global, 'list_cards', { project })
-    await sameCall(h.global, 'list_sessions', { project })
+    await sameMerged(h.global, 'list_sessions', { project }, 'list_sessions', { project, within_minutes: 15 })
     await sameCall(h.global, 'read_instructions', { project })
   }
   await sameCall(h.global, 'read_card', { project: 'projet', number: 1 })
   await sameCall(h.global, 'read_card', { project: 'projet', number: 7 })
   await sameCall(h.global, 'search_history', { project: 'projet', query: 'jetons' })
-  await sameCall(h.global, 'count_active_sessions', {})
+  await sameMerged(h.global, 'count_active_sessions', {}, 'list_sessions', { count: true })
   assert.match((await sameCall(h.global, 'read_conversation', { id: 'idle' })).text, /\[q\] Argon2 \? Options : « Oui : Plus sûr »/)
   await sameCall(h.global, 'read_conversation', { id: 'fantome' })
   await sameCall(h.global, 'add_card_note', { project: 'projet', card: 7, body: 'Carte absente.' })

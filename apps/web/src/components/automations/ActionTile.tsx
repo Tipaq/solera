@@ -144,4 +144,4 @@ function TileMenu({ item, handlers }: { item: Automation; handlers: ActionHandle
 
 /** Une tâche d'agent au script de vérification validé : « Lancer sans vérifier » a un sens. */
 const runsUnchecked = (item: Automation): boolean =>
-  item.source.kind === 'task' && item.source.task.check?.approved === true && item.review === null
+  item.source.type === 'agent' && item.source.check?.approved === true && item.review === null

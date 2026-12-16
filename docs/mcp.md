@@ -63,7 +63,7 @@ fois, plus deux qui n'ont d'équivalent que dans l'interface :
 | Outil | En mode global |
 |---|---|
 | `read_conversation` | L'état d'abord (statut, outil en cours, et la permission, la question, le plan ou la saisie qu'elle attend, avec ce qu'il faut pour y répondre), puis le fil. `wait_seconds` attend la fin du tour, 100 s au plus. Lit toute session d'un projet que le compte voit. |
-| `send_session_message` | Écrit comme l'utilisateur dans Solera : glissé dans le tour en cours si le CLI le permet, mis en file sinon ; une session au repos reprend. Sans enveloppe « d'une autre session », sans `reply_to`. |
+| `send_session_message` | Même outil et même plafond (4000 caractères) que dans une session, mais écrit comme l'utilisateur dans Solera : glissé dans le tour en cours si le CLI le permet, mis en file sinon ; une session au repos reprend. Sans enveloppe « d'une autre session », sans `reply_to`. |
 | `interrupt_session` | Arrête le tour en cours ; un message la fait reprendre. |
 | `reply_session` | Répond à la sollicitation ouverte, dans la forme qu'elle impose (`decision` et `scope` pour une permission, `answers` pour une question, etc.). |
 
@@ -78,13 +78,12 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
   `read_session_messages`) : un client hors session n'a pas de tour où être relancé ;
   `read_conversation` avec `wait_seconds` en tient lieu.
 - Les demandes qui attendent le clic d'une personne (`move_conversation`,
-  `propose_cards`, `request_decision`), `update_cards`, qui en dépose ou range la carte
-  d'une session, et `create_project` : en mode global,
+  `request_decision`), `write_cards`, dont `update` et `draft` en déposent ou rangent la
+  carte d'une session, et `create_project` : en mode global,
   l'appelant est cette personne. Les familles d'autorisation, qui bornent ce qu'un agent
   fait sans l'utilisateur, ne s'y appliquent donc pas : la barrière est la portée `mcp`
   du jeton.
-- Ce qui suppose le répertoire de travail d'une session (`find_file_edits`,
-  `create_worktree`, `set_project_image`, et les deux bouts de la revue d'une PR,
+- Ce qui suppose le répertoire de travail d'une session (`create_worktree`, `set_project_image`, et les deux bouts de la revue d'une PR,
   `request_review` et `submit_review`) ou une vue Web à côté du fil (les outils du
   design system).
 
@@ -217,7 +216,7 @@ de passerelle stdio.
 - `mcp/global.ts` : le mode global, `globalVariant` qui dérive un outil de session pour
   un jeton d'API, `resolveProject` qui désigne le projet d'un appel, `visibleProjects`.
   `list_projects` est dans `projects/mcp-tools.ts`, la lecture d'une session avec son
-  état et `wait_seconds` dans `conversations/global-read-mcp-tools.ts`, qui attend
+  état et `wait_seconds` dans `conversations/read-conversation.ts`, qui attend
   l'annonce de statut de la session (`statusBus`) plutôt que de la sonder.
 - `http/v1/mcp.ts` : la route, qui tire l'appelant du jeton de chaque requête (portée `mcp` des
   jetons d'API, ou portée d'une conversation pour les jetons de session).
@@ -235,4 +234,6 @@ de passerelle stdio.
   les tests de portée par le jeton et la route. Les outils sont comparés, catalogue et
   réponses, à ce que rendait l'ancien `solera-mcp.mjs`, retiré en #365 : ses réponses
   sont figées dans `test/fixtures/mcp-legacy-responses.json` (relues par
-  `mcp-legacy-responses.ts`) et `test/fixtures/mcp-card-tools-legacy.json`.
+  `mcp-legacy-responses.ts`). Aucun outil n'est appelable sans être annoncé (#792) : un
+  nom retiré (`update_cards`, `create_card`, `list_actions`…) rend « Outil retiré » avec
+  son remplaçant (`unknownToolText`).

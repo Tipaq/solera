@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -26,28 +26,19 @@ import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { McpSessionScope } from '../src/agents/mcp-builtin.js'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
+import { CARD_TOOLS, createCardTool } from '../src/cards/mcp-tools.js'
 import type { Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
+import { listed } from '../src/mcp/tools.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
-import { vocabulary463 } from './mcp-legacy-responses.js'
 
 /**
- * Les outils de cartes portés dans le serveur (#360, ADR 0004) rendent ce que rendait
- * l'ancien `.mjs` passé par `agent_requests`. Ses définitions en sont retirées : la
- * fixture garde ce qu'il annonçait, ce qu'il répondait et l'état du board après chaque
- * appel, capturés sur la même suite d'appels avant le retrait.
- *
- * Depuis #366, `update_cards` reprend `move_card`, `append_card_description` et
- * `request_card_change` : leurs appels se rejouent sous la forme nouvelle, le board doit
- * rester le même, et les textes qui ont changé s'attendent ici.
- *
- * Depuis #450, les cases ne sont plus des sous-tâches : `edit_subtasks` et
- * `promote_subtask` ne se rejouent plus, et le board se compare sans ce qu'ils avaient
- * écrit (`withoutSubtasks`).
+ * Les outils de cartes du serveur : `write_cards` seul (#769), les anciens outils sont
+ * retirés (#792). Les gestes se rejouent ici sous la forme `write_cards` (`viaWriteCards`).
+ * Depuis #450, les cases ne sont plus des sous-tâches.
  */
 
 interface Result {
@@ -55,19 +46,20 @@ interface Result {
   isError: boolean
 }
 
-interface Legacy {
-  tools: ListedTool[]
-  offered: Record<'author' | 'plain' | 'free', string[]>
-  steps: { call: [string, object, string]; result: Result; board: unknown }[]
-}
+const cardTools = (tools: ListedTool[]) => tools.filter((tool) => tool.name === 'write_cards')
 
-const legacy = JSON.parse(
-  await readFile(fileURLToPath(new URL('./fixtures/mcp-card-tools-legacy.json', import.meta.url)), 'utf8'),
-) as Legacy
-
-const NAMES = new Set(CARD_TOOLS.map((tool) => tool.name))
 /** Les seules lignes d'`agent_requests` qui survivent à l'appel : celles qui attendent un clic. */
 const AWAITS_CLICK = ['request_card_change', 'propose_cards']
+
+/** Les gestes d'écriture se disent en `write_cards` : `update_cards` et `create_card` s'y rangent en changements typés. */
+function viaWriteCards(name: string, args: object): [string, object] {
+  if (name === 'update_cards') {
+    const { changes } = args as { changes?: object[] }
+    return ['write_cards', { changes: (changes ?? []).map((change) => ({ type: 'update', ...change })) }]
+  }
+  if (name === 'create_card') return ['write_cards', { changes: [{ type: 'create', ...args }] }]
+  return [name, args]
+}
 
 async function harness(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-mcp-card-tools-'))
@@ -107,9 +99,13 @@ async function harness(t: TestContext) {
     const client = mcpClient(app, tokens.issue(scope.conversationId, scope))
     return {
       tools: client.tools,
+      raw: async (name: string, args: object) => client.call(name, args),
       call: async (name: string, args: object): Promise<Result> => {
-        const result = await client.call(name, args)
-        return { text: result.text, isError: result.isError === true }
+        const [served, sent] = viaWriteCards(name, args)
+        const result = await client.call(served, sent)
+        // Une ligne par changement, numérotée : les tests lisent le texte du geste lui-même.
+        const text = served === name ? result.text : result.text.replace(/^\d+\. \w+ : /gm, '')
+        return { text, isError: result.isError === true }
       },
     }
   }
@@ -132,94 +128,6 @@ async function harness(t: TestContext) {
   return { db, served, board }
 }
 
-/** Les outils de cartes fondus par #366, et celui qui les reprend. */
-const MERGED_INTO: Record<string, string> = {
-  move_card: 'update_cards',
-  append_card_description: 'update_cards',
-  request_card_change: 'update_cards',
-}
-
-/** Les gestes retirés avec les cases (#450), sautés au rejeu. */
-const RETIRED = new Set(['edit_subtasks', 'promote_subtask'])
-
-/** La carte que `promote_subtask` créait dans la fixture, et qui n'existe donc plus. */
-const PROMOTED = '#5'
-
-type Board = {
-  cards: { number: number; title: string; column: string; parent: string | null; description: string }[]
-  blocks: string[]
-  relations: string[]
-  links: string[]
-  awaiting: string[]
-}
-
-/** Une description sans ses cases ni leur section : ce que les gestes retirés écrivaient. */
-const withoutCases = (text: string) =>
-  text
-    .split('\n')
-    .filter((line) => !/^\s*[-*+]\s+\[[ xX]\]/.test(line) && line.trim() !== '## Sous-tâches')
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-
-/** Un board sans ce que les gestes retirés y avaient mis : les cases, et la carte promue. */
-function withoutSubtasks(board: Board): Board {
-  return {
-    ...board,
-    cards: board.cards.filter((card) => `#${card.number}` !== PROMOTED).map((card) => ({ ...card, description: withoutCases(card.description) })),
-    blocks: board.blocks.filter((link) => !link.split('>').includes(PROMOTED)),
-  }
-}
-
-/**
- * Les réponses qui ont changé avec #366, par rang dans la fixture : le board, lui, reste
- * celui de l'ancien serveur.
- */
-const REWORDED_STEPS: Record<number, Result> = {
-  // Terminé sur sa carte : c'est une demande, et une demande veut une raison.
-  2: {
-    text: "Le champ `reason` est requis pour #1 : ce changement attend le clic d'une personne. Dis ce que tu as constaté, en une phrase. Une demande sans raison n'est pas une proposition.",
-    isError: true,
-  },
-  // Les sous-tâches de `create_card` sont retirées avec les cases (#450).
-  3: {
-    text: 'Carte #4 « Bug croisé » créée dans « à faire » (enfant de #1, bloque #3). Pour la faire traiter tout de suite : start_session avec card=4.',
-    isError: false,
-  },
-  6: { text: 'Le champ `append_description` est vide.', isError: true },
-  12: {
-    text: "#3 « Carte 3 » est désormais doublon de #2 « Carte 2 ». La fiche de #3 propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par update_cards.",
-    isError: false,
-  },
-  21: { text: 'Le paramètre `changes` est requis : au moins une carte, et ce qu’il faut y changer.', isError: true },
-  22: { text: 'Colonne inconnue pour #2 : todo, in_progress, review, done, abandoned, to_clarify.', isError: true },
-  23: {
-    text: "Le champ `reason` est requis pour #2 : ce changement attend le clic d'une personne. Dis ce que tu as constaté, en une phrase. Une demande sans raison n'est pas une proposition.",
-    isError: true,
-  },
-  24: { text: 'Trop de cartes à la fois (21, 20 au plus). Garde ce qui se décide ensemble.', isError: true },
-}
-
-/** Un appel de l'ancien serveur, tel qu'il s'écrit depuis la fusion des outils de cartes (#366). */
-function translated(name: string, args: Record<string, unknown>): [string, object] {
-  switch (name) {
-    case 'move_card':
-      return ['update_cards', { changes: [args] }]
-    case 'append_card_description':
-      return ['update_cards', { changes: [{ append_description: args.text }] }]
-    case 'request_card_change':
-      return ['update_cards', args]
-    case 'create_card': {
-      const { subtasks: _subtasks, ...rest } = args
-      return ['create_card', rest]
-    }
-    case 'propose_cards':
-      return ['propose_cards', { ...args, cards: (args.cards as Record<string, unknown>[]).map(({ subtasks: _subtasks, ...card }) => card) }]
-    default:
-      return [name, args]
-  }
-}
-
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 const masked = (result: Result) => ({ ...result, text: result.text.replace(UUID, '<id>') })
 
@@ -230,42 +138,83 @@ const scopes: Record<string, McpSessionScope> = {
   loose: sessionScope({ projectId: 'project', conversationId: 'loose' }),
 }
 
-test('outils de cartes portés : le même catalogue que l ancien serveur, portée par portée', async (t) => {
+test('write_cards : l\'ordre de la liste est tenu, une ligne entre deux update les sépare', async (t) => {
   const h = await harness(t)
-  const cardTools = (tools: ListedTool[]) => tools.filter((tool) => NAMES.has(tool.name)).sort((a, b) => a.name.localeCompare(b.name))
-  // Les mêmes portées, les outils fondus remplacés par celui qui les reprend.
-  for (const [scope, names] of Object.entries(legacy.offered)) {
-    const expected = [...new Set(names.filter((name) => !RETIRED.has(name)).map((name) => MERGED_INTO[name] ?? name))].sort()
-    assert.deepEqual(cardTools(await h.served(scopes[scope]!).tools()).map((tool) => tool.name), expected, scope)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review', reason: 'PR ouverte.' },
+      { type: 'note', body: 'Entre deux.' },
+      { type: 'update', card: 2, column: 'done', reason: 'Fusionnée.' },
+    ],
+  })
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /^2\. note : /m)
+  assert.match(result.text, /^3\. update : /m)
+  // Une note en erreur au milieu : l'update d'après n'est pas appliqué, et le message dit vrai.
+  const before = h.board()
+  const refused = await author.call('write_cards', {
+    changes: [{ type: 'note', body: ' ' }, { type: 'update', card: 2, column: 'done', reason: 'Jamais.' }],
+  })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /pas été appliqués/)
+  assert.deepEqual(h.board().awaiting, before.awaiting)
+})
+
+test('les outils de cartes retirés ne sont ni annoncés ni servis : l\'erreur dit par quoi les remplacer (#792)', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const names = (await author.tools()).map((tool) => tool.name)
+  assert.ok(names.includes('write_cards'))
+  for (const name of ['update_cards', 'create_card', 'link_card', 'relate_cards', 'propose_cards', 'add_card_note']) {
+    assert.ok(!names.includes(name), name)
+    const result = await author.raw(name, {})
+    assert.equal(result.isError, true, name)
+    assert.equal(result.text, `Outil retiré : ${name}. Utilise write_cards.`)
   }
-  // `update_cards` s'offre sans la famille cardFiling : c'est la demande qui la requiert.
-  assert.ok((await h.served(scopes.plain!).tools()).some((tool) => tool.name === 'update_cards'))
-  // `propose_cards` : les mêmes cartes, sans sous-tâches (#450) ; la parente neuve n'est plus un jalon (#453).
-  const served = cardTools(await h.served(scopes.author!).tools())
-  const legacyPropose = legacy.tools.find((tool) => tool.name === 'propose_cards')!
-  const propose = served.find((tool) => tool.name === 'propose_cards')!
-  const properties = (tool: ListedTool) => Object.keys(tool.inputSchema.properties).sort()
-  assert.deepEqual(properties(propose), properties(legacyPropose).map((name) => (name === 'milestone' ? 'new_parent' : name)).sort())
-  const cardFields = (tool: ListedTool) => Object.keys((tool.inputSchema.properties.cards as { items: { properties: object } }).items.properties).sort()
-  assert.deepEqual(cardFields(propose), cardFields(legacyPropose).filter((name) => name !== 'subtasks'))
-  assert.doesNotMatch(JSON.stringify(propose), /jalon|milestone/)
-  for (const tool of served) {
+  for (const tool of cardTools(await author.tools())) {
     assert.doesNotMatch(tool.description, /\b(move_card|edit_subtasks|append_card_description|request_card_change|promote_subtask|from_subtask)\b/, tool.name)
     assert.doesNotMatch(JSON.stringify(tool.inputSchema), /subtask/, tool.name)
   }
-  const create = served.find((tool) => tool.name === 'create_card')!
-  assert.deepEqual(create.inputSchema.required ?? [], ['title'])
+  assert.deepEqual(listed(createCardTool).inputSchema.required ?? [], ['title'])
+  assert.deepEqual(CARD_TOOLS.map((tool) => tool.name), ['write_cards'])
 })
 
-test('outils de cartes portés : les mêmes réponses et les mêmes écritures que par agent_requests', async (t) => {
+test('write_cards : une liste typée, une ligne de réponse par changement, les droits du code', async (t) => {
   const h = await harness(t)
-  for (const [index, { call: [legacyName, legacyArgs, scope], result, board }] of legacy.steps.entries()) {
-    if (RETIRED.has(legacyName)) continue
-    const [name, args] = translated(legacyName, legacyArgs as Record<string, unknown>)
-    const label = `${name} ${JSON.stringify(args)}`
-    assert.deepEqual(masked(await h.served(scopes[scope]!).call(name, args)), REWORDED_STEPS[index] ?? { ...result, text: vocabulary463(result.text) }, label)
-    assert.deepEqual(withoutSubtasks(h.board()), withoutSubtasks(board as Board), label)
-  }
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'create', title: 'Dette repérée', description: 'Un bug croisé.' },
+      { type: 'note', body: 'Essayé X.' },
+      { type: 'update', column: 'done', reason: 'Fini.' },
+    ],
+  })
+  assert.match(result.text, /^1\. create : /m)
+  assert.match(result.text, /^2\. note : /m)
+  assert.match(result.text, /^3\. update : /m)
+  // Une ligne refusée arrête la suite, et le dit.
+  const refused = await author.call('write_cards', { changes: [{ type: 'note', body: ' ' }, { type: 'create', title: 'Jamais' }] })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /pas été appliqués/)
+  // Un type inconnu est refusé par le schéma.
+  assert.equal((await author.call('write_cards', { changes: [{ type: 'nope' }] })).isError, true)
+})
+
+test('write_cards : les changements s’appliquent dans l’ordre, un `update` ne passe pas devant une note', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'update', column: 'review' },
+      { type: 'note', body: ' ' },
+      { type: 'update', column: 'in_progress' },
+    ],
+  })
+  assert.equal(result.isError, true)
+  assert.match(result.text, /^1\. update : /m)
+  assert.match(result.text, /pas été appliqués/)
+  assert.doesNotMatch(result.text, /^3\. update/m)
 })
 
 test('update_cards : un geste sur sa carte et une demande sur une autre, dans le même appel', async (t) => {
@@ -310,7 +259,7 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
     changes: [{ column: 'review' }, { card: 2, column: 'done', reason: 'Fusionnée.' }],
   })
   assert.equal(noFiling.isError, true)
-  assert.match(noFiling.text, /ne peut pas proposer de changement sur #2 .* Rien n'a été changé\.$/)
+  assert.match(noFiling.text, /ne peut pas proposer de changement sur #2 .* Rien n'a été changé\./)
   assert.deepEqual(h.board(), unchanged)
   assert.equal(h.db.select().from(agentRequests).all().length, 0)
 
@@ -324,7 +273,7 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
     changes: [{ column: 'review', append_description: 'Relire.' }, { card: 3, column: 'abandoned', reason: 'Sans objet.' }],
   })
   assert.equal(pending.isError, true)
-  assert.match(pending.text, /déjà une proposition de changement de carte en attente.* Rien n’a été changé\.$/)
+  assert.match(pending.text, /déjà une proposition de changement de carte en attente.* Rien n’a été changé\./)
   // Le refus reste tracé, tranché ; seule la première demande attend.
   assert.deepEqual(h.board().cards, waiting.cards)
   assert.deepEqual(h.board().awaiting.filter((row) => row.endsWith(':false')), ['request_card_change:false'])

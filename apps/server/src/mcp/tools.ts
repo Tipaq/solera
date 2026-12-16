@@ -64,7 +64,7 @@ export interface McpServices {
   /** Où un outil annonce ce qu'il a changé, comme le fait une route : `lists` pour les listes du web. */
   bus?: SessionManager['statusBus']
   artifacts?: ArtifactStore
-  /** L'état présent d'une session, que `read_conversation` pose en tête en mode global. */
+  /** L'état présent d'une session, que `read_conversation` pose en tête. */
   log?: EventLog
 }
 
@@ -183,6 +183,28 @@ export class McpToolCatalog {
   }
 }
 
+/**
+ * Les outils retirés (#792), avec ce qui les remplace : un agent lancé avec l'ancienne
+ * liste qui les appelle encore reçoit de quoi corriger, pas un « inconnu ».
+ */
+const REMOVED_TOOLS: Record<string, string> = {
+  update_cards: 'write_cards',
+  create_card: 'write_cards',
+  link_card: 'write_cards',
+  relate_cards: 'write_cards',
+  propose_cards: 'write_cards',
+  add_card_note: 'write_cards',
+  list_actions: 'manage_actions (type `list`)',
+  register_action: 'manage_actions (type `command`)',
+  schedule_task: 'manage_actions',
+}
+
+/** Le refus d'un nom que le catalogue ne sert pas, avec son remplaçant s'il a été retiré. */
+export function unknownToolText(name: string): string {
+  const instead = REMOVED_TOOLS[name]
+  return instead ? `Outil retiré : ${name}. Utilise ${instead}.` : `Outil inconnu : ${name}`
+}
+
 const keyOf = (mode: McpMode, name: string) => `${mode}:${name}`
 
 function opens(tool: McpTool, caller: McpCaller, families: Set<McpFamily>, app: AppContext): boolean {
@@ -227,3 +249,6 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
     Object.assign(jsonSchema, listed)
   }
 }
+
+/** Le paramètre qui désigne une session, partagé par les outils des deux modes. */
+export const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'

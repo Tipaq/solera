@@ -131,6 +131,24 @@ test('skill renommé : l’ancien venu de la source cède la place au nouveau, d
   assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'une fois fait, plus rien')
 })
 
+test('skills livrés après coup : posés une fois sur une instance déjà installée, jamais ranimés', async (t) => {
+  const { db, dir, library, sources } = harness(t, 'dev')
+  const repo = soleraRepository(dir)
+  pointAt(db, repo.root)
+  assert.deepEqual(await installSoleraSkills(db, sources, library), ['file-idea', 'prepare-card'])
+
+  assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'rien de nouveau dans le tag lu')
+  repo.skill('skills/delivery', 'delivery')
+  repo.skill('skills/work-on-card', 'work-on-card')
+  repo.git('add', '-A')
+  repo.git('commit', '-q', '-m', 'nouveaux skills')
+  createSkill(library, { name: 'work-on-card', description: 'Use when mine.' })
+
+  assert.deepEqual(await installSoleraSkills(db, sources, library), ['delivery'], 'l’homonyme de l’instance reste')
+  library.remove(library.row(library.list(null).find((skill) => skill.name === 'delivery')!.id))
+  assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'désinstallé, il ne revient pas')
+})
+
 test('installation d’office : un skill homonyme de la bibliothèque est gardé, un skill secondaire seulement proposé', async (t) => {
   const { db, dir, library, sources } = harness(t, 'dev')
   const repo = soleraRepository(dir)

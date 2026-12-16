@@ -34,7 +34,7 @@ const item = (id: string, over: Partial<Automation> = {}): Automation => ({
   live: null,
   review: null,
   failStreak: 0,
-  source: { kind: 'action', action: {} as never },
+  source: { type: 'command' } as never,
   ...over,
 })
 
@@ -124,38 +124,37 @@ test('worksShown : masqués dès qu’un filtre exclut les commandes à la deman
   assert.equal(worksShown(works, { ...NO_FILTERS, state: ['live', 'review'] }, '', label).length, 1)
 })
 
-test('panelFromAddress : ?action= ouvre le détail, ?nouvelle= l’éditeur pré-réglé ou le choix', () => {
-  assert.deepEqual(panelFromAddress({ action: 'a-1', nouvelle: null }), { mode: 'detail', id: 'a-1' })
+test('panelFromAddress : ?action= ouvre le détail, ?nouvelle= l’éditeur pré-réglé', () => {
+  assert.deepEqual(panelFromAddress({ action: '1', nouvelle: null }), { mode: 'detail', id: '1' })
   assert.deepEqual(panelFromAddress({ action: null, nouvelle: 'service' }), {
     mode: 'edit',
     seed: { preset: { what: 'command', kind: 'service' } },
     back: null,
   })
-  assert.deepEqual(panelFromAddress({ action: null, nouvelle: 'planifier' }), { mode: 'pick' })
+  assert.equal(panelFromAddress({ action: null, nouvelle: 'planifier' }), null)
   assert.equal(panelFromAddress({ action: null, nouvelle: 'n-importe' }), null)
   assert.equal(panelFromAddress({ action: null, nouvelle: null }), null)
   // Les deux : le détail l'emporte, l'éditeur ne s'ouvre pas par-dessus.
-  assert.deepEqual(panelFromAddress({ action: 'a-1', nouvelle: '1' }), { mode: 'detail', id: 'a-1' })
+  assert.deepEqual(panelFromAddress({ action: '1', nouvelle: '1' }), { mode: 'detail', id: '1' })
 })
 
 test('panelAddress : l’adresse suit le tiroir dans les deux sens (AO-7)', () => {
   assert.deepEqual(panelAddress(null, 'commande'), { action: null, nouvelle: null }, 'fermer retire les deux')
-  assert.deepEqual(panelAddress({ mode: 'detail', id: 'a-1' }, 'commande'), { action: 'a-1', nouvelle: null })
-  assert.deepEqual(panelAddress({ mode: 'detail', id: 'a-1', review: true }, null), { action: 'a-1', nouvelle: null })
+  assert.deepEqual(panelAddress({ mode: 'detail', id: '1' }, 'commande'), { action: '1', nouvelle: null })
+  assert.deepEqual(panelAddress({ mode: 'detail', id: '1', review: true }, null), { action: '1', nouvelle: null })
   // Modifier, ou le passage d'une commande : l'action d'où l'on vient reste dans l'adresse.
-  assert.deepEqual(panelAddress({ mode: 'edit', seed: {}, back: 'a-1' }, null), { action: 'a-1', nouvelle: null })
-  assert.deepEqual(panelAddress({ mode: 'run', terminalId: 'x', back: 'a-1' }, null), { action: 'a-1', nouvelle: null })
+  assert.deepEqual(panelAddress({ mode: 'edit', seed: {}, back: '1' }, null), { action: '1', nouvelle: null })
+  assert.deepEqual(panelAddress({ mode: 'run', terminalId: 'x', back: '1' }, null), { action: '1', nouvelle: null })
   // Une création garde le ?nouvelle= qui l'a ouverte, sans en écrire un.
   assert.deepEqual(panelAddress({ mode: 'edit', seed: {}, back: null }, 'service'), { action: null, nouvelle: 'service' })
   assert.deepEqual(panelAddress({ mode: 'edit', seed: {}, back: null }, null), { action: null, nouvelle: null })
-  assert.deepEqual(panelAddress({ mode: 'pick' }, 'planifier'), { action: null, nouvelle: 'planifier' })
-  // Planifier une action choisie, ou la modifier depuis la tuile : c'est elle que l'adresse nomme.
+  // Planifier une action, ou la modifier depuis la tuile : c'est elle que l'adresse nomme.
   assert.deepEqual(panelAddress({ mode: 'edit', seed: { from: LINT, schedule: true }, back: null }, 'planifier'), { action: 'lint', nouvelle: null })
 })
 
 test('withAddress : pose ou retire les deux paramètres, garde le reste (?vue=)', () => {
   const params = new URLSearchParams('vue=liste&nouvelle=1')
-  assert.equal(withAddress(params, { action: 'a-1', nouvelle: null }).toString(), 'vue=liste&action=a-1')
+  assert.equal(withAddress(params, { action: '1', nouvelle: null }).toString(), 'vue=liste&action=1')
   assert.equal(withAddress(params, { action: null, nouvelle: null }).toString(), 'vue=liste')
   assert.equal(params.toString(), 'vue=liste&nouvelle=1', 'l’adresse donnée ne bouge pas')
 })
@@ -163,7 +162,7 @@ test('withAddress : pose ou retire les deux paramètres, garde le reste (?vue=)'
 test('les Actions de tous les projets : les projets montrés et les tâches hors projet, chacune avec sa portée', () => {
   const atlas = { id: 'p1', name: 'Atlas', image: null, color: null }
   const archived = item('archived', { projectId: 'gone' })
-  const loose = item('loose', { projectId: null, what: 'agent', source: { kind: 'task', task: { scope: 'vault' } as never } })
+  const loose = item('loose', { projectId: null, what: 'agent', source: { type: 'agent', scope: 'vault' } as never })
   const scoped = scopedActions([LINT, archived, loose], [atlas])
   assert.deepEqual(scoped.map((entry) => entry.id), ['lint', 'loose'])
   assert.deepEqual(scoped[0]!.scope, { kind: 'project', projectId: 'p1', project: atlas })

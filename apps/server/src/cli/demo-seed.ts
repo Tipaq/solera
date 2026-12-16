@@ -19,8 +19,9 @@ import {
   permissionRequests,
   mcpServers,
   scheduledRuns,
-  scheduledTasks,
+  actions,
 } from '@solera/db'
+import { createAction } from '../actions/actions.js'
 import { hashPassword } from '../auth/passwords.js'
 import { loadConfig } from '../config.js'
 import { migrationsFolder, runPendingMigrations } from '../migrations.js'
@@ -556,7 +557,7 @@ async function main(): Promise<void> {
   await db.delete(cardNotes)
   await db.delete(cardRefs)
   await db.delete(conversations)
-  await db.delete(scheduledTasks)
+  await db.delete(actions)
   await db.delete(cards)
   await db.delete(worktrees)
   await db.delete(mcpServers)
@@ -1944,11 +1945,12 @@ Check the installed CLIs against their latest releases: run \`claude --version\`
   // Les tirs sont datés de 9 h, comme le motif les prévoit ; les fils, eux, portent
   // l'heure du seed, que la page ne montre pas.
   const atNine = (ts: number) => new Date(ts).setHours(9, 0, 0, 0)
-  await db.insert(scheduledTasks).values({
+  await db.insert(actions).values({
     id: watchTaskId,
     projectId: nimbusId,
+    type: 'agent',
     userId,
-    name: 'CLI release watch',
+    label: 'CLI release watch',
     agent: 'claude',
     config: JSON.stringify(claudeConfig),
     prompt:
@@ -1956,10 +1958,10 @@ Check the installed CLIs against their latest releases: run \`claude --version\`
     cadence: JSON.stringify({ kind: 'cron', expression: '0 9 * * 1' }),
     executionMode: 'fresh',
     overlapPolicy: 'skip',
-    maxDurationMinutes: 20,
-    enabled: true,
-    createdByConversationId: null,
-    lastRunAt: Math.max(...watchRuns.map((run) => atNine(run.createdAt))),
+    scheduleMaxMinutes: 20,
+    scheduleEnabled: true,
+    agentConversationId: null,
+    lastScheduledAt: Math.max(...watchRuns.map((run) => atNine(run.createdAt))),
     nextRunAt: nextMonday,
     createdAt: now - 15 * 86400e3,
     updatedAt: now - 15 * 86400e3,
@@ -1977,6 +1979,29 @@ Check the installed CLIs against their latest releases: run \`claude --version\`
       error: null,
       summary: null,
     })),
+  )
+
+  // Les trois autres sortes d'actions de Nimbus, créées comme l'interface le fait (donc
+  // relues : `approvedAt` posé) : une commande à la demande, un service, une commande
+  // planifiée qui ne part qu'à sa cadence.
+  createAction(db, nimbusId, { label: 'Run tests', kind: 'task', command: 'pnpm test' }, null)
+  createAction(
+    db,
+    nimbusId,
+    { label: 'Dev server', kind: 'service', command: 'pnpm dev --host 127.0.0.1', url: 'http://127.0.0.1:{port}' },
+    null,
+  )
+  createAction(
+    db,
+    nimbusId,
+    {
+      label: 'Nightly backup',
+      kind: 'task',
+      command: './scripts/backup.sh',
+      onDemand: false,
+      schedule: { cadence: { kind: 'cron', expression: '30 2 * * *' }, enabled: true, maxDurationMinutes: 15 },
+    },
+    null,
   )
 
   // La demande de permission en attente, telle que le serveur l'aurait posée.

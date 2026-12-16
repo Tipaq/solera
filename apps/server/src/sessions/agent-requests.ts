@@ -10,13 +10,13 @@ import {
   cards,
   conversations,
   projects,
-  scheduledTasks,
+  actions,
   users,
   worktrees,
   writeTransaction,
   type AgentRequestRow,
   type ConversationRow,
-  type ProjectActionRow,
+  type CommandActionRow,
   type ProjectRow,
 } from '@solera/db'
 import {
@@ -115,7 +115,7 @@ import {
 import { assertUsableWorkspace, insertProject } from '../projects/create.js'
 import { defaultBase } from '../worktrees/assess.js'
 import type { WorktreeStatusService } from '../worktrees/status-service.js'
-import { createScheduledTask } from '../scheduler/tasks.js'
+import { createScheduledTask, findAgentAction, updateScheduledTask, type ScheduledTaskInput } from '../scheduler/tasks.js'
 import { readUserSettings } from '../settings/user-settings.js'
 import { createWorktree } from '../worktrees/create.js'
 import { resolveConversationCwd } from '../workspace.js'
@@ -401,7 +401,6 @@ export class AgentRequests {
           sessions,
           review.forge,
           (agent, project, userId) => this.launchConfig(agent, project, userId, {}),
-          decisions,
           review.token,
         )
       : undefined
@@ -590,7 +589,7 @@ export class AgentRequests {
     // Les cases des descriptions sont devenues des sous-cartes (#450) : ces genres ne
     // restent dans le schéma que pour l'historique.
     if (request.kind === 'edit_subtasks' || request.kind === 'promote_subtask') {
-      throw new Refusal('Les sous-tâches en cases n’existent plus : une étape est une carte enfant, à créer avec create_card et `parent`.')
+      throw new Refusal('Les sous-tâches en cases n’existent plus : une étape est une carte enfant, à créer avec `write_cards` (type `create`) et `parent`.')
     }
     if (request.kind === 'link_card') {
       return { text: linkOwnConversation(this.ctx.db, requester, project.id, payload) }
@@ -930,7 +929,7 @@ export class AgentRequests {
     }
     if (depth >= MAX_LAUNCH_DEPTH) {
       throw new Refusal(
-        `Refusé : cette session a elle-même été lancée par une session qui l'avait été (${depth} niveaux). Au-delà de ${MAX_LAUNCH_DEPTH}, plus de lancement en chaîne. Crée plutôt une carte avec create_card, ou propose à l'utilisateur de lancer la session lui-même.`,
+        `Refusé : cette session a elle-même été lancée par une session qui l'avait été (${depth} niveaux). Au-delà de ${MAX_LAUNCH_DEPTH}, plus de lancement en chaîne. Crée plutôt une carte avec \`write_cards\` (type \`create\`), ou propose à l'utilisateur de lancer la session lui-même.`,
       )
     }
 
@@ -953,7 +952,7 @@ export class AgentRequests {
       .all()
     if ((recent?.total ?? 0) >= LAUNCHES_PER_HOUR) {
       throw new Refusal(
-        `Refusé : ce compte a déjà lancé ${LAUNCHES_PER_HOUR} sessions dans l'heure depuis un client MCP. Crée des cartes avec create_card pour le reste, ou lance-les depuis Solera.`,
+        `Refusé : ce compte a déjà lancé ${LAUNCHES_PER_HOUR} sessions dans l'heure depuis un client MCP. Crée des cartes avec \`write_cards\` (type \`create\`) pour le reste, ou lance-les depuis Solera.`,
       )
     }
   }
@@ -1056,18 +1055,34 @@ export class AgentRequests {
     const name = value.trim()
     if (name === '@root') return null
 
+    const { row } = await this.ensureWorktree(requester, project, name, null, cardId)
+    return row.id
+  }
+
+  /**
+   * Le worktree de ce nom, créé s'il n'existe pas : le geste commun de `start_session`
+   * (`worktree`) et de `create_worktree`. Une branche neuve part de `base`, sinon de la
+   * branche de la carte mère, sinon de la branche par défaut du projet : le demandeur est
+   * souvent dans l'arbre principal, resté sur une autre branche que celle qu'on croit.
+   */
+  private async ensureWorktree(
+    requester: Pick<Requester, 'userId'>,
+    project: ProjectRow,
+    name: string,
+    base: string | null,
+    cardId: string | null,
+  ) {
     const existing = this.ctx.db
-      .select({ id: worktrees.id })
+      .select()
       .from(worktrees)
       .where(and(eq(worktrees.projectId, project.id), eq(worktrees.name, name), isNull(worktrees.removedAt)))
       .get()
-    if (existing) return existing.id
-
+    if (existing) return { row: existing, created: false, base: existing.baseRef }
     assertWorktreeName(name)
-    const base = (await parentBranchFor(this.ctx.db, project, cardId)) ?? 'HEAD'
-    const row = await createWorktree(this.ctx, project, requester.userId, name, base, cardId)
+    const from = base ?? (await parentBranchFor(this.ctx.db, project, cardId)) ?? (await defaultBase(project.workspacePath)) ?? 'HEAD'
+    const row = await createWorktree(this.ctx, project, requester.userId, name, from, cardId)
     this.worktreeStatus?.forget(project.id)
-    return row.id
+    return { row, created: true, base: from }
   }
 
   // --- create_worktree, list_worktrees ---------------------------------------------
@@ -1089,35 +1104,17 @@ export class AgentRequests {
   private async createWorktreeFor(requester: ConversationRow, project: ProjectRow, payload: Record<string, unknown>): Promise<string> {
     const branch = typeof payload.branch === 'string' ? payload.branch.trim() : ''
     if (!branch) throw new Refusal('Le paramètre `branch` est requis : le nom de la branche, par exemple `fix/titre-tronque`.')
-    assertWorktreeName(branch)
-
-    const existing = this.ctx.db
-      .select()
-      .from(worktrees)
-      .where(and(eq(worktrees.projectId, project.id), eq(worktrees.name, branch), isNull(worktrees.removedAt)))
-      .get()
-
-    let row = existing
-    let origin: string
-    if (row) {
-      origin = 'Il existait déjà : Solera te le rend tel quel.'
-    } else {
-      const requested = typeof payload.base === 'string' ? payload.base.trim() : ''
-      // Passée telle quelle à `git worktree add` : un tiret en tête serait lu comme une option.
-      if (requested && (!/^[A-Za-z0-9._/@{}^~-]+$/.test(requested) || requested.startsWith('-'))) {
-        throw new Refusal(`Base invalide « ${requested} » : un nom de branche, de tag ou de commit.`)
-      }
-      // La carte d'une parente travaille sur la branche de celle-ci, où elle sera fusionnée.
-      const base =
-        requested ||
-        (await parentBranchFor(this.ctx.db, project, requester.cardId)) ||
-        (await defaultBase(project.workspacePath)) ||
-        'HEAD'
-      row = await createWorktree(this.ctx, project, requester.userId, branch, base, requester.cardId)
-      origin = row.baseRef === branch
+    const requested = typeof payload.base === 'string' ? payload.base.trim() : ''
+    // Passée telle quelle à `git worktree add` : un tiret en tête serait lu comme une option.
+    if (requested && (!/^[A-Za-z0-9._/@{}^~-]+$/.test(requested) || requested.startsWith('-'))) {
+      throw new Refusal(`Base invalide « ${requested} » : un nom de branche, de tag ou de commit.`)
+    }
+    const { row, created, base } = await this.ensureWorktree(requester, project, branch, requested || null, requester.cardId)
+    const origin = !created
+      ? 'Il existait déjà : Solera te le rend tel quel.'
+      : row.baseRef === branch
         ? `La branche « ${branch} » existait : elle est reprise telle quelle.`
         : `Branche neuve, partie de ${base}.`
-    }
 
     const now = Date.now()
     this.ctx.db
@@ -1249,9 +1246,11 @@ export class AgentRequests {
     }
     if (requester.scheduleId) {
       throw new Refusal(
-        "Refusé : cette session est elle-même un tir planifié. Une tâche qui en crée d'autres se multiplierait sans personne pour l'arrêter ; ouvre une carte avec create_card.",
+        "Refusé : cette session est elle-même un tir planifié. Une tâche qui en crée d'autres se multiplierait sans personne pour l'arrêter ; ouvre une carte avec `write_cards` (type `create`).",
       )
     }
+
+    if (payload.id !== undefined) return this.updateAgentTask(requester, project, payload)
 
     const name = typeof payload.name === 'string' ? payload.name.trim() : ''
     if (!name) throw new Refusal('Le paramètre `name` est requis : le nom court de la tâche.')
@@ -1268,8 +1267,8 @@ export class AgentRequests {
 
     const [existing] = this.ctx.db
       .select({ total: count() })
-      .from(scheduledTasks)
-      .where(eq(scheduledTasks.projectId, project.id))
+      .from(actions)
+      .where(and(eq(actions.projectId, project.id), eq(actions.type, 'agent')))
       .all()
     if ((existing?.total ?? 0) >= MAX_AGENT_SCHEDULES_PER_PROJECT) {
       throw new Refusal(
@@ -1361,11 +1360,11 @@ export class AgentRequests {
     )
 
     const lines = [
-      `Tâche planifiée « ${task.name} » créée, id ${task.id}.`,
+      `Tâche planifiée « ${task.label} » créée, id ${task.id}.`,
       cadence
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
-      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
+      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.scheduleMaxMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes({ replyTimeoutMinutes: task.replyTimeoutMinutes, maxDurationMinutes: task.scheduleMaxMinutes })} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
       `Ses tirs sont confinés, ${agent === 'codex' ? 'Codex sans demande, sous le confinement de Solera' : 'en auto mode'} : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.`,
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
@@ -1373,6 +1372,93 @@ export class AgentRequests {
       "L'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
     ]
     return lines.filter(Boolean).join('\n')
+  }
+
+  /**
+   * Modifie une tâche planifiée du projet (`schedule_task` avec `id`) : seuls les champs
+   * donnés changent. Le CLI, le modèle et l'effort ne se changent pas ici, ils se
+   * choisissent à la création ; un script de vérification changé attend la relecture.
+   */
+  private updateAgentTask(requester: Requester, project: ProjectRow, payload: Record<string, unknown>): string {
+    const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+    if (!id) throw new Refusal('Le paramètre `id` est requis pour modifier une tâche (voir manage_actions, type `list`).')
+    const task = findAgentAction(this.ctx.db, id)
+    if (!task || task.projectId !== project.id) {
+      throw new Refusal(`Aucune tâche planifiée \`${id}\` dans ce projet : \`manage_actions\` (type \`list\`) donne les identifiants.`)
+    }
+    if (task.userId !== requester.userId) {
+      throw new Refusal('Refusé : seul le créateur de la tâche peut la modifier par un agent. L’utilisateur peut le faire depuis la vue Planification.')
+    }
+
+    const patch: Partial<ScheduledTaskInput> = {}
+    if (payload.name !== undefined) {
+      const name = typeof payload.name === 'string' ? payload.name.trim() : ''
+      if (!name || name.length > MAX_SCHEDULE_NAME_CHARS) {
+        throw new Refusal(`\`name\` est un texte de ${MAX_SCHEDULE_NAME_CHARS} caractères au plus.`)
+      }
+      patch.name = name
+    }
+    if (payload.prompt !== undefined) {
+      const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : ''
+      if (!prompt || prompt.length > MAX_SCHEDULE_PROMPT_CHARS) {
+        throw new Refusal(`\`prompt\` est un texte de ${MAX_SCHEDULE_PROMPT_CHARS} caractères au plus.`)
+      }
+      patch.prompt = prompt
+    }
+    const cadenceGiven = ['every_minutes', 'cron', 'at'].some((key) => payload[key] !== undefined)
+    if (cadenceGiven) patch.cadence = parseAgentCadence(payload)
+    for (const key of ['on_demand', 'enabled'] as const) {
+      if (payload[key] !== undefined && typeof payload[key] !== 'boolean') throw new Refusal(`\`${key}\` vaut \`true\` ou \`false\`.`)
+    }
+    if (payload.on_demand !== undefined) patch.onDemand = payload.on_demand as boolean
+    if (payload.enabled !== undefined) patch.enabled = payload.enabled as boolean
+    if (payload.worktree_mode !== undefined) {
+      const mode = scheduleWorktreeModeSchema.safeParse(payload.worktree_mode)
+      if (!mode.success) throw new Refusal('`worktree_mode` vaut `root` ou `new`.')
+      patch.worktreeMode = mode.data
+    }
+    if (payload.max_duration_minutes !== undefined) {
+      const minutes = payload.max_duration_minutes
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < MIN_SCHEDULE_DURATION_MINUTES || minutes > MAX_SCHEDULE_DURATION_MINUTES) {
+        throw new Refusal(`\`max_duration_minutes\` est un entier entre ${MIN_SCHEDULE_DURATION_MINUTES} et ${MAX_SCHEDULE_DURATION_MINUTES}.`)
+      }
+      patch.maxDurationMinutes = minutes
+    }
+    if (payload.reply_timeout_minutes !== undefined) {
+      const minutes = payload.reply_timeout_minutes
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < MIN_REPLY_TIMEOUT_MINUTES || minutes > MAX_REPLY_TIMEOUT_MINUTES) {
+        throw new Refusal(`\`reply_timeout_minutes\` est un entier entre ${MIN_REPLY_TIMEOUT_MINUTES} et ${MAX_REPLY_TIMEOUT_MINUTES}.`)
+      }
+      patch.replyTimeoutMinutes = minutes
+    }
+    if (payload.overlap !== undefined) {
+      if (payload.overlap !== 'skip' && payload.overlap !== 'wait') throw new Refusal('`overlap` vaut `skip` ou `wait`.')
+      patch.overlapPolicy = payload.overlap
+    }
+    if (payload.check_script !== undefined) {
+      const script = checkScriptSchema.safeParse(payload.check_script)
+      if (!script.success) throw new Refusal(`\`check_script\` est le texte du script, ${MAX_CHECK_SCRIPT_CHARS} caractères au plus.`)
+      patch.checkScript = script.data
+    }
+    if (payload.check_timeout_seconds !== undefined) {
+      const timeout = checkTimeoutSchema.safeParse(payload.check_timeout_seconds)
+      if (!timeout.success) {
+        throw new Refusal(`\`check_timeout_seconds\` est un entier entre ${MIN_CHECK_TIMEOUT_SECONDS} et ${MAX_CHECK_TIMEOUT_SECONDS}.`)
+      }
+      patch.checkTimeoutSeconds = timeout.data
+    }
+    if (Object.keys(patch).length === 0) throw new Refusal('Aucun champ à modifier : donne au moins un champ en plus de `id`.')
+
+    const updated = updateScheduledTask(this.ctx.db, task, patch, requester.id || null)
+    const when = updated.nextRunAt ? `prochain tir ${new Date(updated.nextRunAt).toLocaleString('fr-FR')}` : 'pas de prochain tir'
+    return [
+      `Tâche planifiée « ${updated.label} » modifiée (id ${updated.id}) : ${Object.keys(payload).filter((key) => key !== 'id').join(', ')} ; ${updated.scheduleEnabled ? when : 'en pause'}.`,
+      patch.checkScript !== undefined && updated.checkScript
+        ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés."
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
 
   // --- create_project ------------------------------------------------------------
@@ -1528,11 +1614,23 @@ export class AgentRequests {
         "Le paramètre `project` est requis : cette session n'appartient elle-même à aucun projet, il n'y a donc pas de destination à sous-entendre. create_project en déclare un.",
       )
     }
-    const destination = this.ctx.db
-      .select()
-      .from(projects)
-      .where(eq(projects.id, destinationId))
-      .get()
+    // Un identifiant, sinon un nom exact parmi les projets que le propriétaire du fil voit.
+    let ambiguous: string[] = []
+    const destination =
+      this.ctx.db.select().from(projects).where(eq(projects.id, destinationId)).get() ??
+      (() => {
+        const named = this.ctx.db
+          .select()
+          .from(projects)
+          .where(and(isNull(projects.archivedAt), sql`lower(${projects.name}) = ${destinationId.toLowerCase()}`))
+          .all()
+          .filter((row) => canSeeProject(row, target.userId))
+        ambiguous = named.length > 1 ? named.map((row) => row.id) : []
+        return named.length === 1 ? named[0] : undefined
+      })()
+    if (ambiguous.length > 0) {
+      throw new Refusal(`Plusieurs projets s'appellent « ${destinationId} » (${ambiguous.join(', ')}) : donne l'identifiant de celui que tu vises.`)
+    }
     // Visible pour qui accordera, c'est-à-dire le propriétaire du fil déplacé : lui
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (
@@ -1973,7 +2071,7 @@ export class AgentRequests {
     return [
       `Brouillon déposé : ${draft.cards.length} carte(s)${parent}.${waiting.length > 0 ? ' Il remplace le précédent, qui attendait encore.' : ''}`,
       "Rien n'est créé : le bloc s'affiche dans cette session, la personne le corrige puis clique « Créer ». Tu recevras alors un message avec les numéros des cartes.",
-      "Termine ton tour maintenant. Si elle demande d'autres corrections dans la session, redépose un brouillon entier avec propose_cards : il remplacera celui-ci.",
+      "Termine ton tour maintenant. Si elle demande d'autres corrections dans la session, redépose un brouillon entier avec `write_cards` (type `draft`) : il remplacera celui-ci.",
     ].join('\n')
   }
 
@@ -2257,7 +2355,7 @@ export class AgentRequests {
     const target = AGENT_CARD_TARGETS.find((value) => value === payload.column)
     if (!target) {
       throw new Refusal(
-        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
+        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec \`write_cards\` (type \`update\`), et une raison.`,
       )
     }
     const ownId = ownCardIdOf(requester)
@@ -2279,12 +2377,12 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette session n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
+        "Cette session n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec `write_cards` (type `take`) si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
       throw new Refusal(
-        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec update_cards et une raison.`,
+        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec \`write_cards\` (type \`update\`) et une raison.`,
       )
     }
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
@@ -2304,7 +2402,7 @@ export class AgentRequests {
         body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
       })
       return on
-        ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.`
+        ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec \`write_cards\` (type \`note\`) ; ramène-la en in_progress quand tu reprends.`
         : `Carte #${card.number} « ${card.title} » : plus rien à préciser, elle reste « à faire ».`
     }
     const column: CardColumn = target
@@ -2365,7 +2463,7 @@ export class AgentRequests {
     const card = cardByNumber(this.ctx.db, project.id, payload.card as number)
     const mother = { id: requester.id, cardId: requester.cardId }
     const refusal = stepRefusal(this.ctx.db, mother, card, column)
-    if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec update_cards et une raison.`)
+    if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec \`write_cards\` (type \`update\`) et une raison.`)
     if (card.column === column) return `L'étape #${card.number} « ${card.title} » est déjà en « ${COLUMN_WORDS[column]} ».`
 
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
@@ -2438,14 +2536,14 @@ export class AgentRequests {
   // --- actions -------------------------------------------------------------------
 
   private projectAction(requester: ConversationRow, id: unknown) {
-    if (typeof id !== 'string' || !id) throw new Refusal('Le paramètre `id` est requis (voir list_actions).')
+    if (typeof id !== 'string' || !id) throw new Refusal('Le paramètre `id` est requis (voir manage_actions, type `list`).')
     try {
       const row = loadAction(this.ctx.db, id)
       if (row.projectId === requester.projectId) return row
     } catch {
       // Même réponse qu'une action d'un autre projet.
     }
-    throw new Refusal(`Aucune action \`${id}\` dans ce projet : list_actions donne les identifiants.`)
+    throw new Refusal(`Aucune action \`${id}\` dans ce projet : \`manage_actions\` (type \`list\`) donne les identifiants.`)
   }
 
   /**
@@ -2469,7 +2567,7 @@ export class AgentRequests {
         throw new Refusal('Refusé : cette session est confinée, et une commande planifiée tournerait hors de son confinement. Propose-la à l’utilisateur.')
       }
       if (requester.scheduleId) {
-        throw new Refusal("Refusé : cette session est elle-même un tir planifié. Ouvre plutôt une carte avec create_card.")
+        throw new Refusal("Refusé : cette session est elle-même un tir planifié. Ouvre plutôt une carte avec `write_cards` (type `create`).")
       }
     }
     if (payload.schedule !== undefined) fields.schedule = parseActionSchedule(payload.schedule, !updating)
@@ -2484,7 +2582,7 @@ export class AgentRequests {
     if (payload.branch !== undefined) fields.pinnedBranch = payload.branch === '' ? null : payload.branch
     const existing = updating ? this.projectAction(requester, payload.id) : null
     refuseIncoherentPlacement(fields, existing)
-    const when = (row: ProjectActionRow) => {
+    const when = (row: CommandActionRow) => {
       if (row.cadence === null) return describePlacement(row)
       const next = row.scheduleEnabled
         ? `, prochain tir ${row.nextRunAt ? new Date(row.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur)`
@@ -2694,9 +2792,9 @@ function parseActionSchedule(raw: unknown, requireCadence: boolean): ActionSched
  * refuserait aussi, mais d'un code d'API qui ne lui dit pas quoi corriger (#260).
  * `existing` : l'action modifiée, dont les champs non donnés restent.
  */
-function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: ProjectActionRow | null): void {
-  const kind = (fields.kind ?? existing?.kind) as ProjectActionRow['kind'] | undefined
-  const placement = (fields.placement ?? existing?.placement ?? 'follow') as ProjectActionRow['placement']
+function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: CommandActionRow | null): void {
+  const kind = (fields.kind ?? existing?.kind) as CommandActionRow['kind'] | undefined
+  const placement = (fields.placement ?? existing?.placement ?? 'follow') as CommandActionRow['placement']
   const branch = fields.pinnedBranch !== undefined ? fields.pinnedBranch : (existing?.pinnedBranch ?? null)
   const url = (fields.url ?? existing?.url ?? null) as string | null
   const schedule = fields.schedule as ActionSchedulePatch | null | undefined
@@ -2721,7 +2819,7 @@ function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: Pr
 }
 
 /** Où tourne un service, dit à l'agent après l'écriture ; rien pour une tâche, qui suit. */
-function describePlacement(row: Pick<ProjectActionRow, 'kind' | 'placement' | 'pinnedBranch'>): string {
+function describePlacement(row: Pick<CommandActionRow, 'kind' | 'placement' | 'pinnedBranch'>): string {
   if (row.kind === 'task' || row.placement === 'follow') return ''
   if (row.placement === 'root') return ' Il tourne toujours à la racine du projet.'
   if (row.placement === 'branch') return ` Il tourne toujours sur la branche \`${row.pinnedBranch}\`.`

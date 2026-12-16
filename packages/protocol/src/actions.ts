@@ -6,6 +6,7 @@ import {
   scheduleCadenceSchema,
   type ScheduleCadence,
 } from './schedules.js'
+import type { ScheduledTaskDto } from './schedules.js'
 import type { TerminalDto } from './terminal.js'
 
 /**
@@ -80,6 +81,14 @@ export function resolveActionUrl(template: string | null, ports: readonly number
 }
 
 /**
+ * Ce que fait une action (#781) : `command` joue une commande shell (tâche ou service),
+ * `url` ouvre une adresse, `agent` rejoue une session d'agent. Le déclencheur, un clic ou
+ * une cadence, est indépendant du type.
+ */
+export const actionTypeSchema = z.enum(['command', 'url', 'agent'])
+export type ActionType = z.infer<typeof actionTypeSchema>
+
+/**
  * Où tourne un service (« Où tourne-t-il », AC-05) :
  * - `follow` : là où on le lance, une seule instance qu'on bascule d'un arbre à l'autre ;
  * - `root` : toujours à la racine du projet, d'où qu'on le lance ;
@@ -144,6 +153,8 @@ const projectActionShape = {
  */
 export const createProjectActionBodySchema = z
   .object({
+    /** La nature, pour le contrat unique `/api/actions` : absente, une commande. */
+    type: z.literal('command').optional(),
     ...projectActionShape,
     schedule: actionScheduleSchema.nullable().optional(),
     onDemand: z.boolean().optional(),
@@ -261,7 +272,12 @@ export interface ActionServedVersion {
   dirtyFiles: number | null
 }
 
+/** Ce que rend `/api/actions` : une commande ou une tâche d'agent, distinguées par `type`. */
+export type ActionDto = ProjectActionDto | ScheduledTaskDto
+
 export interface ProjectActionDto {
+  /** Discriminant du contrat unique `/api/actions` (voir `ActionDto`). */
+  type: 'command'
   id: string
   projectId: string
   label: string

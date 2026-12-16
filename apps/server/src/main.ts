@@ -241,6 +241,8 @@ async function main(): Promise<void> {
       return undefined
     }
   }
+  // Le proxy d'une session `sealed` pose ce jeton à sa place sur GitHub (#774).
+  sessions.setGitHubToken(githubToken)
   // Les PR du projet, lues une fois par minute : les badges de l'Activité, et l'état des
   // worktrees qui y reconnaît une branche fusionnée par squash (#126).
   const pullRequests = new ProjectPullRequests(db, ghListPullRequests, githubToken)
@@ -252,6 +254,7 @@ async function main(): Promise<void> {
   const worktreeCleanup = new WorktreeCleanup(db, config.paths.processOrigins, worktreeStatus, terminals, sessions)
   tasks.setCleanup(worktreeCleanup)
   decisions.retireWorktreeProposals()
+  decisions.retireReviewDecisions()
   // Une fusion détectée passe en « Terminé » les cartes des sessions qui vivaient dans l'arbre.
   watchMergedCards(db, worktreeStatus)
   // Et l'arbre fusionné est retiré, ses sessions gardées : leur prochain message le recrée (#304).

@@ -133,7 +133,6 @@ export const queryKeys = {
     all: ['services'],
     environmentLog: (id: Part) => ['services', 'environment-log', id],
   },
-  schedules: ['schedules'],
   actions: {
     all: ['actions'],
     runs: (actionId: Part) => ['actions', actionId, 'runs'],

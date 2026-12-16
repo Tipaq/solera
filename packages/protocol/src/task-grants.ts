@@ -55,17 +55,23 @@ const READ_ONLY_SOLERA_MCP = new Set([
   'list_sessions',
   'search_history',
   'read_conversation',
-  'list_actions',
-  'list_worktrees',
   'list_projects',
   'list_models',
-  'find_file_edits',
-  'count_active_sessions',
   'read_instructions',
-  'read_memory',
   'list_components',
   'read_component',
 ])
+
+/** `manage_actions` ne lit que quand tous ses changements sont des `list` : `list_actions` l'a remplacé. */
+function onlyListsActions(tool: string, input: unknown): boolean {
+  if (tool !== 'manage_actions' || typeof input !== 'object' || input === null) return false
+  const changes = (input as Record<string, unknown>).changes
+  return (
+    Array.isArray(changes) &&
+    changes.length > 0 &&
+    changes.every((change) => typeof change === 'object' && change !== null && (change as Record<string, unknown>).type === 'list')
+  )
+}
 
 /** Le nom de l'outil MCP, sans son serveur ; null pour un outil natif. */
 function mcpTool(toolName: string): { server: string; tool: string } | null {
@@ -116,7 +122,9 @@ export function taskGrantFor(toolName: string, input: unknown): TaskGrantRule | 
   }
   const mcp = mcpTool(toolName)
   if (mcp) {
-    if (mcp.server === 'solera' && READ_ONLY_SOLERA_MCP.has(mcp.tool)) return { toolName, match: null }
+    if (mcp.server === 'solera' && (READ_ONLY_SOLERA_MCP.has(mcp.tool) || onlyListsActions(mcp.tool, input))) {
+      return { toolName, match: null }
+    }
     // Un outil MCP peut exécuter ou écrire : sa cible est l'appel entier, à la lettre.
     const match = stableJson(input)
     return match.length > MAX_MATCH_CHARS ? null : { toolName, match }

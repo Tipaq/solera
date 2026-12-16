@@ -1,10 +1,10 @@
 import { ACTION_TOOLS } from '../actions/mcp-tools.js'
 import { shareArtifactTool } from '../artifacts/mcp-tools.js'
 import { CARD_TOOLS, createCardGlobalTool } from '../cards/mcp-tools.js'
-import { addCardNoteGlobalTool, addCardNoteTool } from '../cards/note-mcp-tools.js'
+import { addCardNoteGlobalTool } from '../cards/note-mcp-tools.js'
 import { CARD_READ_TOOLS, listCardsGlobalTool, readCardGlobalTool } from '../cards/read-mcp-tools.js'
 import { FILING_TOOLS } from '../conversations/filing-mcp-tools.js'
-import { readConversationGlobalTool } from '../conversations/global-read-mcp-tools.js'
+import { readConversationGlobalTool, readConversationTool } from '../conversations/read-conversation.js'
 import { CONVERSATION_READ_TOOLS, searchHistoryGlobalTool } from '../conversations/read-mcp-tools.js'
 import { requestDecisionTool } from '../decisions/mcp-tools.js'
 import { DESIGN_SYSTEM_TOOLS } from '../design-system/mcp-tools.js'
@@ -12,18 +12,17 @@ import { INSTRUCTIONS_GLOBAL_TOOLS, INSTRUCTIONS_TOOLS } from '../instructions/m
 import { MEMORY_GLOBAL_TOOLS, MEMORY_TOOLS } from '../memory/mcp-tools.js'
 import { listProjectsTool, setProjectImageTool } from '../projects/mcp-tools.js'
 import { REVIEW_TOOLS } from '../reviews/mcp-tools.js'
-import { scheduleTaskGlobalTool, scheduleTaskTool } from '../scheduler/mcp-tools.js'
+import { scheduleTaskGlobalTool } from '../scheduler/mcp-tools.js'
 import {
   interruptSessionTool,
   listModelsGlobalTool,
   replySessionTool,
   SESSION_TOOLS,
-  sendSessionMessageGlobalTool,
   startSessionGlobalTool,
 } from '../sessions/mcp-tools.js'
-import { PEER_TOOLS } from '../sessions/peer-mcp-tools.js'
-import { countActiveSessionsGlobalTool, listSessionsGlobalTool, SESSION_READ_TOOLS } from '../sessions/read-mcp-tools.js'
-import { listWorktreesGlobalTool, WORKTREE_TOOLS } from '../worktrees/mcp-tools.js'
+import { PEER_TOOLS, sendSessionMessageGlobalTool } from '../sessions/peer-mcp-tools.js'
+import { listSessionsGlobalTool, SESSION_READ_TOOLS } from '../sessions/read-mcp-tools.js'
+import { WORKTREE_TOOLS } from '../worktrees/mcp-tools.js'
 import type { McpTool } from './tools.js'
 
 /**
@@ -40,13 +39,11 @@ export const GLOBAL_TOOLS: readonly McpTool[] = [
   addCardNoteGlobalTool,
   createCardGlobalTool,
   startSessionGlobalTool,
-  listWorktreesGlobalTool,
   scheduleTaskGlobalTool,
   listModelsGlobalTool,
   sendSessionMessageGlobalTool,
   ...INSTRUCTIONS_GLOBAL_TOOLS,
   ...MEMORY_GLOBAL_TOOLS,
-  countActiveSessionsGlobalTool,
   interruptSessionTool,
   replySessionTool,
 ]
@@ -62,15 +59,14 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...FILING_TOOLS,
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
-  scheduleTaskTool,
   ...CARD_TOOLS,
   setProjectImageTool,
   shareArtifactTool,
   ...INSTRUCTIONS_TOOLS,
   ...MEMORY_TOOLS,
   ...PEER_TOOLS,
-  addCardNoteTool,
   ...CONVERSATION_READ_TOOLS,
+  readConversationTool,
   ...SESSION_READ_TOOLS,
   ...CARD_READ_TOOLS,
   ...DESIGN_SYSTEM_TOOLS,

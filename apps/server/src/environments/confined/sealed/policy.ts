@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 import { isSealedDomain, type AgentKind } from '@solera/protocol'
 import { CREDENTIAL_GATEWAY_PATH } from '../egress/routes.js'
+import { decideGitHub, decideGitHubBody, GITHUB_HOSTS, type GitHubAccess } from './github.js'
 
 /**
  * Ce qu'une session `sealed` peut joindre (#412, D10) : la liste que son proxy tient.
@@ -54,6 +55,8 @@ export interface SealedPolicyInput {
   local?: readonly Endpoint[]
   /** Les domaines que le projet ouvre à ses sessions `sealed`. */
   projectDomains?: readonly string[]
+  /** GitHub pour cette session (#774) : le proxy y pose son jeton et applique les règles du dépôt. */
+  github?: GitHubAccess
 }
 
 /** Une requête telle que le proxy la soumet au décideur. */
@@ -62,14 +65,23 @@ export interface ProxyRequest {
   host: string
   port: number
   path: string
+  query?: string
+  /** Les en-têtes du client, en minuscules (srt les envoie sur les hôtes dont il termine le TLS). */
+  headers?: Record<string, string[]>
 }
 
-export type Verdict = { action: 'allow' } | { action: 'deny'; status: number; reason: string }
+export type Verdict =
+  | { action: 'allow'; cred?: string; credential?: string }
+  | { action: 'deny'; status: number; reason: string }
+  /** Le début du corps, pour trancher (`decideBody`) : un push se lit dans ses premières lignes. */
+  | { action: 'need_body'; max: number }
 
 export interface SealedPolicy {
   /** La liste du `hello` : un hôte absent est refusé par srt sans qu'on soit consulté. */
   allowedDomains: string[]
   decide(request: ProxyRequest): Verdict
+  /** Le verdict d'une requête qui a demandé son corps (`need_body`) ; `cut` : il a été tronqué. */
+  decideBody(request: ProxyRequest, body: Buffer, cut: boolean): Exclude<Verdict, { action: 'need_body' }>
 }
 
 /** Le même hôte, quelle que soit sa casse ou ses crochets. */
@@ -85,12 +97,17 @@ function sameHost(a: string, b: string): boolean {
  * refuse ces ports-là à tout autre hôte que leur littéral. Ils sont donc connus au
  * départ : la liste de srt est figée.
  */
-export function sealedPolicy({ agent, mcp, local = [], projectDomains = [] }: SealedPolicyInput): SealedPolicy {
+export function sealedPolicy({ agent, mcp, local = [], projectDomains = [], github }: SealedPolicyInput): SealedPolicy {
   const server = [mcp, ...local]
-  const allowedDomains = [...new Set([...CLI_HOSTS[agent], ...projectDomains.filter(isSealedDomain), ...server.map(endpointEntry)])]
+  const allowedDomains = [...new Set([...CLI_HOSTS[agent], ...projectDomains.filter(isSealedDomain), ...server.map(endpointEntry), ...(github ? GITHUB_HOSTS : [])])]
   return {
     allowedDomains,
+    decideBody(request, body, cut) {
+      if (github && GITHUB_HOSTS.some((host) => sameHost(host, request.host))) return decideGitHubBody(request, body, cut, github)
+      return { action: 'deny', status: 403, reason: 'no body is read for this request' }
+    },
     decide(request) {
+      if (github && GITHUB_HOSTS.some((host) => sameHost(host, request.host))) return decideGitHub(request, github)
       const is = (endpoint: Endpoint) => sameHost(request.host, endpoint.host) && request.port === endpoint.port
       if (is(mcp)) {
         // Le chemin brut, tel que le client l'a écrit (`..` et `%2e%2e` compris) : seul le

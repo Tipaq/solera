@@ -7,7 +7,7 @@ import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import type { AgentRequests } from '../src/sessions/agent-requests.js'
-import { directCall, harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, harness, reviewer, sameCall, sameCatalog, sameMerged } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -17,11 +17,11 @@ import { sessionScope } from './session-mcp-support.js'
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'add_card_note', 'create_worktree', 'list_models', 'list_worktrees', 'notify_when_done', 'read_session_messages',
-  'register_action', 'rename_session', 'run_action', 'schedule_task', 'send_session_message', 'set_project_image',
+  'create_worktree', 'list_models', 'notify_when_done', 'read_session_messages',
+  'manage_actions', 'rename_session', 'run_action', 'send_session_message', 'set_project_image',
   'share_artifact', 'start_session', 'update_instructions',
   // Les lectures (#363).
-  'count_active_sessions', 'find_file_edits', 'list_actions', 'list_cards', 'list_sessions', 'read_card', 'read_conversation',
+  'list_cards', 'list_sessions', 'read_card', 'read_conversation',
   'read_instructions', 'search_history',
 ]
 
@@ -48,8 +48,8 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   // Tout le catalogue global est porté (#364), `create_card` comparé à part, la mémoire coupée ici.
   const global = await sameCatalog(h.global, 'global')
   assert.deepEqual([...global].sort(), [
-    'count_active_sessions', 'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
-    'list_worktrees', 'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
+    'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
+    'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
     'send_session_message', 'start_session', 'update_instructions', 'add_card_note',
   ].sort())
 })
@@ -188,12 +188,12 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   }
 
   // create_worktree : une branche neuve, puis un arbre qui existe déjà.
-  assert.match((await sameCall(author, 'list_worktrees', {})).text, /Aucun worktree/)
+  assert.match((await sameMerged(author, 'list_worktrees', {}, 'list_sessions', { worktrees: true })).text, /Aucun worktree/)
   assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /Branche neuve, partie de main/)
   assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /existait déjà/)
   await sameCall(author, 'create_worktree', { branch: ' ' })
   await sameCall(author, 'create_worktree', { branch: 'feat/autre', base: '--orphan' })
-  assert.match((await sameCall(author, 'list_worktrees', {})).text, /`feat\/mcp`/)
+  assert.match((await sameMerged(author, 'list_worktrees', {}, 'list_sessions', { worktrees: true })).text, /`feat\/mcp`/)
 
   // register_action : une création, une modification, les refus du service.
   const created = await sameCall(author, 'register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' })
@@ -211,17 +211,12 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'run_action', { id: 'fantome' })
   await sameCall(author, 'run_action', { id: ' ' })
 
-  // register_action avec `remove` : supprimée, puis un identifiant vide, et rien d'autre avec.
-  await directCall(author, 'register_action', { id: action.id, label: 'Autre', remove: true }, {
-    isError: true,
-    text: 'Pour supprimer une action, donne seulement `id` et `remove: true`.',
-  })
+  // manage_actions, type `remove` : supprimée, puis un identifiant vide.
   await directCall(author, 'register_action', { id: action.id, remove: true }, { text: 'Action « Serveur de dev » supprimée.' })
   await directCall(author, 'register_action', { id: ' ', remove: true }, {
     isError: true,
-    text: 'Le paramètre `id` est requis pour supprimer une action (voir list_actions).',
+    text: 'Le paramètre `id` est requis pour supprimer une action (voir manage_actions, type `list`).',
   })
-  await directCall(author, 'register_action', { remove: true }, { isError: true, text: /`id` est requis pour supprimer/ })
   assert.deepEqual(h.gestures, ['run', 'forget'])
 
   // schedule_task : une tâche, puis les refus.
@@ -232,6 +227,41 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'schedule_task', { ...task, name: ' ' })
   await sameCall(author, 'schedule_task', { ...task, prompt: 'x'.repeat(20001) })
   await sameCall(author, 'schedule_task', { ...task, check_script: 'x'.repeat(20001) })
+
+  // manage_actions (#771) : une liste de changements typés, chacun par le geste d'avant.
+  const managed = await author.served.call('manage_actions', {
+    changes: [
+      { type: 'list' },
+      { type: 'command', label: 'Lint', kind: 'task', command: 'pnpm lint' },
+      { type: 'agent', name: 'Audit', prompt: 'Audite les dépendances.', cron: '0 9 * * 1' },
+    ],
+  })
+  assert.ok(!managed.isError, managed.text)
+  assert.match(managed.text, /1\. list : .*\n2\. command : .*proposée.*\n3\. agent : .*Audit/s)
+  // `list` rend les commandes et les tâches planifiées, avec leur identifiant (#790).
+  const listed = await author.served.call('manage_actions', { changes: [{ type: 'list' }] })
+  assert.match(listed.text, /Lint.*\n.*\n- « Audit » \(tâche planifiée, \w+, id `([^`]+)`\)/s)
+  const auditId = /« Audit » \(tâche planifiée, \w+, id `([^`]+)`\)/.exec(listed.text)![1]!
+  // Avec `id`, `agent` modifie la tâche au lieu d'en créer une seconde.
+  const edited = await author.served.call('manage_actions', {
+    changes: [{ type: 'agent', id: auditId, prompt: 'Audite aussi les devDependencies.', enabled: false }],
+  })
+  assert.ok(!edited.isError, edited.text)
+  assert.match(edited.text, /Audit.*modifiée/)
+  const after = await author.served.call('manage_actions', { changes: [{ type: 'list' }] })
+  assert.equal((after.text.match(/« Audit »/g) ?? []).length, 1)
+  assert.match(after.text, /en pause\n  Audite aussi les devDependencies/)
+  const unknown = await author.served.call('manage_actions', { changes: [{ type: 'agent', id: 'fantome', prompt: 'x' }] })
+  assert.ok(unknown.isError)
+  assert.match(unknown.text, /Aucune tâche planifiée `fantome`/)
+  const refused = await author.served.call('manage_actions', {
+    changes: [
+      { type: 'agent', name: 'Court', prompt: 'x', every_minutes: 1 },
+      { type: 'list' },
+    ],
+  })
+  assert.ok(refused.isError)
+  assert.match(refused.text, /Intervalle trop court.*\nLes changements suivants n’ont pas été appliqués/s)
 
   // Une mesure, pas une assertion : la machine des tests est partagée.
   t.diagnostic(`plus long blocage de la boucle pendant un appel servi : ${worst.ms} ms (${worst.name})`)

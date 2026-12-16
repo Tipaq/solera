@@ -17,7 +17,7 @@ import {
   projects,
   runMigrations,
   scheduledRuns,
-  scheduledTasks,
+  actions,
   users,
   worktrees,
 } from '@solera/db'
@@ -127,17 +127,18 @@ test('les cinq sources en base donnent une ligne chacune, la plus r√©cente en t√
       movedAt: now - 2 * 3600_000,
     })
     .run()
-  db.insert(scheduledTasks)
+  db.insert(actions)
     .values({
       id: 'task',
       projectId: 'project',
+      type: 'agent',
       userId: 'owner',
-      name: 'Veille des CLI',
+      label: 'Veille des CLI',
       agent: 'claude',
       config: '{}',
       prompt: '',
       cadence: '{}',
-      maxDurationMinutes: 10,
+      scheduleMaxMinutes: 10,
       createdAt: now - 5 * DAY,
       updatedAt: now,
     })

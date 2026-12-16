@@ -150,7 +150,7 @@ test('append_card_description refuse sans carte, et dit comment s’en donner un
   const unlinked = await harness(t, { linked: false })
   const none = await unlinked.call('append_card_description', { text: 'Rien.' })
   assert.equal(none.isError, true)
-  assert.match(none.text, /link_card/)
+  assert.match(none.text, /write_cards/)
 })
 
 test('edit_subtasks et promote_subtask ne sont plus des gestes : refusés sans rien écrire', async (t) => {

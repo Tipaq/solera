@@ -3,11 +3,12 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 import {
   conversations,
   scheduledRuns,
-  scheduledTasks,
+  actions,
+  asAgentAction,
   users,
   type Db,
   type ScheduledRunRow,
-  type ScheduledTaskRow,
+  type AgentActionRow,
 } from '@solera/db'
 import {
   DEFAULT_CHECK_TIMEOUT_SECONDS,
@@ -38,8 +39,8 @@ import { grantsByTask } from './task-grants.js'
  * Un tir s'ouvre au nom de son créateur, avec les permissions qu'il a choisies, et un
  * autre compte n'a pas à les élargir à sa place, ni par un accord durable (#689).
  */
-export function loadWritableTask(db: Db, taskId: string, userId: string): ScheduledTaskRow {
-  const task = db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get()
+export function loadWritableTask(db: Db, taskId: string, userId: string): AgentActionRow {
+  const task = findAgentAction(db, taskId)
   if (!task) throw notFound('schedule_not_found', 'Scheduled task not found.')
   // Sans projet, il n'y a pas de propriétaire de projet pour partager l'écriture :
   // reste le créateur de la tâche, et lui seul.
@@ -54,6 +55,16 @@ export function loadWritableTask(db: Db, taskId: string, userId: string): Schedu
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
   }
   return task
+}
+
+/** L'action d'agent portant cet identifiant ; une commande qui le porte n'est pas une tâche. */
+export function findAgentAction(db: Db, taskId: string): AgentActionRow | undefined {
+  const row = db
+    .select()
+    .from(actions)
+    .where(and(eq(actions.id, taskId), eq(actions.type, 'agent')))
+    .get()
+  return row && asAgentAction(row)
 }
 
 /** Tirs rendus avec une tâche : de quoi remplir son historique sans second appel. */
@@ -92,7 +103,7 @@ export function runToDto(row: ScheduledRunRow): ScheduledRunDto {
   }
 }
 
-export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[] {
+export function tasksToDto(db: Db, rows: AgentActionRow[]): ScheduledTaskDto[] {
   if (rows.length === 0) return []
   const grants = grantsByTask(db, rows.map((row) => row.id))
   // Une requête par tâche plutôt qu'une fenêtre sur toutes : elles se comptent sur les
@@ -119,11 +130,12 @@ export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[]
         : [],
     )
     return {
+      type: 'agent',
       id: row.id,
       projectId: row.projectId,
       scope: row.scope,
       userId: row.userId,
-      name: row.name,
+      name: row.label,
       agent: row.agent,
       config: parseAgentConfig(row.config),
       prompt: row.prompt,
@@ -133,10 +145,10 @@ export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[]
       executionMode: row.executionMode,
       overlapPolicy: row.overlapPolicy,
       confined: row.confined,
-      maxDurationMinutes: row.maxDurationMinutes,
+      maxDurationMinutes: row.scheduleMaxMinutes,
       replyTimeoutMinutes: row.replyTimeoutMinutes,
-      enabled: row.enabled,
-      lastRunAt: row.lastRunAt,
+      enabled: row.scheduleEnabled,
+      lastRunAt: row.lastScheduledAt,
       nextRunAt: row.nextRunAt,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -231,7 +243,7 @@ export function createScheduledTask(
   db: Db,
   owner: { projectId: string | null; scope?: Exclude<ScheduleScope, 'project'>; userId: string; conversationId?: string },
   input: ScheduledTaskInput,
-): ScheduledTaskRow {
+): AgentActionRow {
   assertCoherent(input.agent, input.config)
   const onDemand = input.onDemand ?? true
   assertTriggerable(input.cadence, onDemand)
@@ -239,12 +251,32 @@ export function createScheduledTask(
   const worktreeMode = input.worktreeMode ?? 'root'
   assertPlaceable(scope, worktreeMode, input.confined ?? null)
   const now = Date.now()
-  const row: ScheduledTaskRow = {
+  const row: AgentActionRow = {
     id: randomUUID(),
     projectId: owner.projectId,
+    type: 'agent',
     scope,
     userId: owner.userId,
-    name: input.name,
+    label: input.name,
+    description: null,
+    kind: 'task',
+    command: '',
+    subdir: null,
+    url: null,
+    approvedAt: null,
+    approvedKind: null,
+    approvedCommand: null,
+    approvedSubdir: null,
+    approvedUrl: null,
+    approvedCadence: null,
+    approvedPlacement: null,
+    approvedPinnedBranch: null,
+    approvedStopCadence: null,
+    scheduleEnabled: input.enabled,
+    stopCadence: null,
+    nextStopAt: null,
+    placement: 'follow',
+    pinnedBranch: null,
     agent: input.agent,
     config: JSON.stringify(input.config),
     prompt: input.prompt,
@@ -254,22 +286,21 @@ export function createScheduledTask(
     executionMode: 'fresh',
     overlapPolicy: input.overlapPolicy,
     confined: input.confined ?? null,
-    maxDurationMinutes: input.maxDurationMinutes,
+    scheduleMaxMinutes: input.maxDurationMinutes,
     replyTimeoutMinutes: input.replyTimeoutMinutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES,
-    enabled: input.enabled,
-    createdByConversationId: owner.conversationId ?? null,
+    agentConversationId: owner.conversationId ?? null,
     checkScript: input.checkScript ?? null,
     checkTimeoutSeconds: input.checkTimeoutSeconds ?? DEFAULT_CHECK_TIMEOUT_SECONDS,
     // Écrit dans l'interface, il est relu par qui l'a tapé ; écrit par un agent, il
     // attend une personne.
     checkApprovedAt: input.checkScript && !owner.conversationId ? now : null,
     checkProposedBy: input.checkScript && owner.conversationId ? owner.conversationId : null,
-    lastRunAt: null,
+    lastScheduledAt: null,
     nextRunAt: armedAt(input.cadence, input.enabled, null),
     createdAt: now,
     updatedAt: now,
   }
-  db.insert(scheduledTasks).values(row).run()
+  db.insert(actions).values(row).run()
   return row
 }
 
@@ -280,10 +311,10 @@ export function createScheduledTask(
  */
 export function updateScheduledTask(
   db: Db,
-  current: ScheduledTaskRow,
+  current: AgentActionRow,
   patch: Partial<ScheduledTaskInput>,
   agentConversationId: string | null = null,
-): ScheduledTaskRow {
+): AgentActionRow {
   const agent = patch.agent ?? current.agent
   const config = patch.config ?? parseAgentConfig(current.config)
   assertCoherent(agent, config)
@@ -294,13 +325,13 @@ export function updateScheduledTask(
   const worktreeMode = patch.worktreeMode ?? current.worktreeMode
   const confined = patch.confined !== undefined ? patch.confined : current.confined
   assertPlaceable(current.scope, worktreeMode, confined)
-  const enabled = patch.enabled ?? current.enabled
+  const enabled = patch.enabled ?? current.scheduleEnabled
   // Réarmée seulement si la cadence ou la pause ont bougé : renommer une tâche ne doit
   // pas repousser un tir par intervalle qui approchait.
-  const rearm = patch.cadence !== undefined || enabled !== current.enabled
-  const next: ScheduledTaskRow = {
+  const rearm = patch.cadence !== undefined || enabled !== current.scheduleEnabled
+  const next: AgentActionRow = {
     ...current,
-    name: patch.name ?? current.name,
+    label: patch.name ?? current.label,
     agent,
     config: JSON.stringify(config),
     prompt: patch.prompt ?? current.prompt,
@@ -309,10 +340,10 @@ export function updateScheduledTask(
     worktreeMode,
     overlapPolicy: patch.overlapPolicy ?? current.overlapPolicy,
     confined,
-    maxDurationMinutes: patch.maxDurationMinutes ?? current.maxDurationMinutes,
+    scheduleMaxMinutes: patch.maxDurationMinutes ?? current.scheduleMaxMinutes,
     replyTimeoutMinutes: patch.replyTimeoutMinutes ?? current.replyTimeoutMinutes,
-    enabled,
-    nextRunAt: rearm ? armedAt(cadence, enabled, current.lastRunAt) : current.nextRunAt,
+    scheduleEnabled: enabled,
+    nextRunAt: rearm ? armedAt(cadence, enabled, current.lastScheduledAt) : current.nextRunAt,
     checkTimeoutSeconds: patch.checkTimeoutSeconds ?? current.checkTimeoutSeconds,
     updatedAt: Date.now(),
   }
@@ -321,7 +352,7 @@ export function updateScheduledTask(
     next.checkApprovedAt = patch.checkScript && !agentConversationId ? next.updatedAt : null
     next.checkProposedBy = patch.checkScript && agentConversationId ? agentConversationId : null
   }
-  db.update(scheduledTasks).set(next).where(eq(scheduledTasks.id, current.id)).run()
+  db.update(actions).set(next).where(eq(actions.id, current.id)).run()
   return next
 }
 
@@ -329,15 +360,15 @@ export function updateScheduledTask(
  * Valide le script tel qu'il a été relu. S'il a changé depuis l'affichage, rien n'est
  * validé : on aurait approuvé un texte que personne n'a vu.
  */
-export function approveScheduleCheck(db: Db, task: ScheduledTaskRow, reviewed: string): ScheduledTaskRow {
+export function approveScheduleCheck(db: Db, task: AgentActionRow, reviewed: string): AgentActionRow {
   if (!task.checkScript) throw notFound('schedule_check_missing', 'This task has no check script.')
   if (task.checkScript !== reviewed) {
     throw conflict('schedule_check_changed', 'The check script changed since it was displayed: review it again.')
   }
   const next = { ...task, checkApprovedAt: Date.now(), checkProposedBy: null }
-  db.update(scheduledTasks)
+  db.update(actions)
     .set({ checkApprovedAt: next.checkApprovedAt, checkProposedBy: null })
-    .where(and(eq(scheduledTasks.id, task.id), eq(scheduledTasks.checkScript, reviewed)))
+    .where(and(eq(actions.id, task.id), eq(actions.checkScript, reviewed)))
     .run()
   return next
 }
@@ -364,7 +395,7 @@ export function deleteScheduledTask(db: Db, taskId: string): string[] {
   }
   db.update(conversations).set({ scheduleId: null }).where(eq(conversations.scheduleId, taskId)).run()
   // Les tirs partent avec elle, par cascade.
-  db.delete(scheduledTasks).where(eq(scheduledTasks.id, taskId)).run()
+  db.delete(actions).where(eq(actions.id, taskId)).run()
 
   return threads
     .filter((thread) => thread.status === 'running' || thread.status === 'awaiting_input')

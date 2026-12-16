@@ -20,7 +20,7 @@ import {
   SeededWorktrees,
 } from './automation-fixtures'
 
-/** Les actions que le tiroir connaît : de quoi ouvrir chaque détail, et planifier les autres. */
+/** Les actions que le tiroir connaît : de quoi ouvrir chaque détail. */
 const ITEMS = [NIGHTLY, PROPOSED_CHANGE, PROPOSED, SERVICE_ON, FAIL_STREAK, NEVER, AGENT, AGENT_CHECK]
 
 /**
@@ -104,9 +104,6 @@ export const Agent: Story = { name: 'Agent planifié', args: { initial: detail(A
 
 /** Un script de vérification écrit par un agent, à valider. */
 export const AgentVerification: Story = { name: 'Agent, vérification à relire', args: { initial: detail(AGENT_CHECK.id, true) } }
-
-/** « Planifier une action existante » : celles qui ne le sont pas encore. */
-export const Choisir: Story = { name: 'Planifier une action existante', args: { initial: { mode: 'pick' } } }
 
 /** Dans le panneau d'une conversation : en pile, « ‹ Actions » à la place du ✕. */
 export const Panneau: Story = { name: 'Panneau', args: { surface: 'panel', initial: detail(NIGHTLY.id) } }

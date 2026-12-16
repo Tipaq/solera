@@ -1,20 +1,16 @@
-import { AlarmClock } from 'lucide-react'
 import { Suspense, lazy, useRef, useState, type ReactNode } from 'react'
-import { Button, EmptyLine } from '@solera/ui'
-import { editorKey, panelBack, panelItem, panelLabel, pickable, type ActionPanel } from '../../lib/action-panel'
-import { actionOf, natureOf, scheduleTargetOf, type Automation } from '../../lib/automations'
+import { editorKey, panelBack, panelItem, panelLabel, type ActionPanel } from '../../lib/action-panel'
+import { actionOf, scheduleTargetOf, type Automation } from '../../lib/automations'
 import { commandRunOf } from '../../lib/command-runs'
 import { useDetailSurface } from '../../lib/detail-surface'
 import type { EditorSeed } from '../../lib/action-editor'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { useTranslate } from '../../lib/i18n'
-import { useProjects } from '../../lib/projects'
 import { useTerminals } from '../../lib/terminals'
 import { CommandRunDetail } from '../panel/CommandRuns'
 import { Drawer } from '../shell/Drawer'
 import { ActionDetail } from './ActionDetail'
-import { NatureIcon } from './ActionMarks'
-import { ActionBlock, ActionBody, ActionChromeProvider, ActionFooter, ActionHeader } from './ActionSheet'
+import { ActionChromeProvider } from './ActionSheet'
 
 /**
  * L'éditeur, chargé à son ouverture : il porte l'arborescence, le planificateur et les
@@ -28,13 +24,12 @@ const RUN_POLL_MS = 3_000
 /** Si le tiroir a quelque chose à montrer : le détail d'une action disparue n'en a plus. */
 export function panelShows(panel: ActionPanel | null, items: readonly Automation[]): panel is ActionPanel {
   if (panel === null) return false
-  return panel.mode === 'edit' || panel.mode === 'pick' || panelItem(panel, items) !== null
+  return panel.mode === 'edit' || panelItem(panel, items) !== null
 }
 
 /**
  * Le tiroir unifié d'une action (`actions.md` §1.C) : le détail, l'édition (« Modifier »
- * bascule le **même** tiroir, Annuler et Enregistrer y reviennent), « Planifier une
- * action existante… », et le passage d'une commande qui tourne.
+ * bascule le **même** tiroir, Annuler et Enregistrer y reviennent), et le passage d'une commande qui tourne.
  *
  * Là où la page veut qu'un détail s'ouvre (`useDetailSurface`, TIR-8) : dans le tiroir
  * commun sur une page sans panneau ; **en pile** dans le panneau d'une conversation, à la
@@ -180,8 +175,6 @@ function Mode({
           />
         </Suspense>
       )
-    case 'pick':
-      return <Pick items={items} named={projectId === null} onPanel={onPanel} onClose={onClose} />
     case 'run':
       return item ? (
         <RunPane item={item} terminalId={panel.terminalId} projectId={home} conversationId={conversationId} onPanel={onPanel} onBack={onBack} />
@@ -197,69 +190,6 @@ function scopedSeed(seed: EditorSeed, back: string | null, items: readonly Autom
   if (seed.from || seed.target) return seed
   const origin = back ? items.find((entry) => entry.id === back) : undefined
   return origin ? { ...seed, target: scheduleTargetOf(origin) } : seed
-}
-
-/** « Planifier une action existante » : celles qui ne le sont pas encore, puis l'éditeur sur Quand (TIRA-7). */
-function Pick({
-  items,
-  named,
-  onPanel,
-  onClose,
-}: {
-  items: readonly Automation[]
-  /** La page Planifiées, qui mêle les projets : chaque ligne nomme le sien. */
-  named: boolean
-  onPanel: (panel: ActionPanel) => void
-  onClose: () => void
-}) {
-  const t = useTranslate()
-  const { data: projects } = useProjects()
-  const projectName = (id: string | null) => (named && id ? (projects?.find((entry) => entry.id === id)?.name ?? null) : null)
-  const choices = pickable(items)
-  return (
-    <>
-      <ActionHeader nature={null} title={t('actionDrawer.label.pick')} when={[t('actionDrawer.pick.hint')]} onClose={onClose} />
-      <ActionBody>
-        <ActionBlock title={t('actionDrawer.pick.block', { count: choices.length })}>
-          {choices.length === 0 ? (
-            <EmptyLine>{t('actionDrawer.pick.empty')}</EmptyLine>
-          ) : (
-            <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
-              {choices.map((choice) => (
-                <li key={choice.id}>
-                  <button
-                    type="button"
-                    aria-label={t('actionDrawer.pick.named', { label: choice.label })}
-                    onClick={() => onPanel({ mode: 'edit', seed: { from: choice, schedule: true }, back: null })}
-                    className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-surface-high/50 focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    <span className="grid size-7 shrink-0 place-items-center rounded-md bg-surface-high/70">
-                      <NatureIcon nature={natureOf(choice)} />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm text-ink">{choice.label}</span>
-                      <span className="truncate font-mono text-meta text-ink-faint">{choice.what === 'agent' ? choice.prompt : `$ ${choice.command}`}</span>
-                      {projectName(choice.projectId) ? <span className="truncate text-meta text-ink-soft">{projectName(choice.projectId)}</span> : null}
-                    </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-ink-soft">
-                      <AlarmClock size={13} aria-hidden /> {t('actionDrawer.pick.schedule')}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </ActionBlock>
-      </ActionBody>
-      <ActionFooter
-        right={
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            {t('actionDrawer.cancel')}
-          </Button>
-        }
-      />
-    </>
-  )
 }
 
 /**

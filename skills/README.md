@@ -7,8 +7,8 @@ version, et en installe le contenu dans sa bibliothèque globale au premier dém
 ## Ce qui a sa place ici
 
 Un skill **écrit pour Solera** : il s'appuie sur ses outils MCP (`read_card`,
-`propose_cards`…) ou sur son déroulé (board, cartes et étapes, sessions), et n'a pas de
-sens ailleurs. Exemples : `file-idea`, `prepare-card`.
+`write_cards`…) ou sur son déroulé (board, cartes et étapes, sessions), et n'a pas de
+sens ailleurs. Exemples : `file-idea`, `prepare-card`, `split-into-cards`, `work-on-card`, `delivery`.
 
 Un skill d'un autre auteur reste hors du dépôt, même s'il sert tous les jours dans la
 bibliothèque de Tim (Matt Pocock, Humanlayer…) : le dépôt est public et ces skills ne

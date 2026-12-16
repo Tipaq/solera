@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { actionRuns, conversations, openDatabase, projectActions, projects, runMigrations, users, worktrees } from '@solera/db'
+import { actionRuns, conversations, openDatabase, actions, projects, runMigrations, users, worktrees } from '@solera/db'
 import {
   actionRunStatusOf,
   actionUrlSchema,
@@ -29,6 +29,7 @@ import { Environments } from '../src/environments/environments.js'
 import type { EnvironmentProvider } from '../src/environments/provider.js'
 import { recordingEnvironment } from './environment-support.js'
 import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
+import { throughManageActions } from './manage-actions-support.js'
 
 async function harness(t: TestContext, sandbox?: EnvironmentProvider) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-actions-'))
@@ -66,12 +67,12 @@ async function harness(t: TestContext, sandbox?: EnvironmentProvider) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerActionRoutes(app, { db, config } as never, sessions, runner)
+  registerActionRoutes(app, { db, config } as never, sessions, runner, { list: async () => [] } as never)
   t.after(() => app.close())
 
   const served = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
   const client = mcpClient(served.app, served.tokens.issue('agent', sessionScope({ conversationId: 'agent', projectId: 'project' })))
-  const mcp = (name: string, args: object) => client.call(name, args)
+  const mcp = throughManageActions(client)
 
   return { db, dir, config, terminals, runner, app, mcp }
 }
@@ -102,7 +103,7 @@ test('an action registered by an agent waits for review, and listing shows it', 
 
   const created = await mcp('register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
-  const row = db.select().from(projectActions).get()!
+  const row = db.select().from(actions).get()!
   assert.equal(row.approvedAt, null)
   assert.equal(row.agentConversationId, 'agent')
 
@@ -447,7 +448,7 @@ test('an agent changing a reviewed command keeps what was reviewed, and rejectin
 test('rejecting an action never reviewed deletes it, and a reviewed one cannot be rejected', async (t) => {
   const { db, app, mcp } = await harness(t)
   await mcp('register_action', { label: 'New', kind: 'task', command: 'make' })
-  const fresh = db.select().from(projectActions).get()!
+  const fresh = db.select().from(actions).get()!
   assert.equal((await listed(app, fresh.id))!.approved, null)
 
   const rejected = await app.inject({ method: 'POST', url: `/api/actions/${fresh.id}/reject` })

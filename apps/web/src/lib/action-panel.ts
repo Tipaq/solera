@@ -9,17 +9,15 @@ import { RUN_VERDICTS, type Automation, type Translate, type UnifiedRun, type Ve
  * remonte, et ce que le détail lit d'une action. Pur : `ActionDrawer` et `ActionDetail`
  * le rendent, les tests le lisent seul.
  *
- * Un seul tiroir, quatre modes :
+ * Un seul tiroir, trois modes :
  * - `detail` : l'action ; `review` quand on l'ouvre par « Relire » (DET-3) ;
  * - `edit` : l'éditeur, avec `back`, l'action d'où l'on vient (« Modifier », « Dupliquer »,
  *   « Planifier ») pour y revenir à l'annulation (TIRA-2) ;
- * - `pick` : « Planifier une action existante » (TIRA-7) ;
  * - `run` : le passage d'une commande qui tourne, ouvert par « Terminal » du détail.
  */
 export type ActionPanel =
   | { mode: 'detail'; id: string; review?: boolean }
   | { mode: 'edit'; seed: EditorSeed; back: string | null }
-  | { mode: 'pick' }
   | { mode: 'run'; terminalId: string; back: string }
 
 /** Le détail d'une action ; `review` quand on l'ouvre par « Relire » (DET-3). */
@@ -36,11 +34,10 @@ export function withTarget<P extends ActionPanel | null>(panel: P, target: Sched
   return { ...panel, seed: { ...panel.seed, target } }
 }
 
-/** Les entrées de « + Action ▾ » : la nature d'abord, ou planifier une action qui existe. */
-export type NewActionKind = 'command' | 'service' | 'agent' | 'schedule' | 'any'
+/** Les entrées de « + Action ▾ » : la nature d'abord. */
+export type NewActionKind = 'command' | 'service' | 'agent' | 'any'
 
 export function newActionPanel(kind: NewActionKind): ActionPanel {
-  if (kind === 'schedule') return { mode: 'pick' }
   const seed: EditorSeed =
     kind === 'command'
       ? { preset: { what: 'command', kind: 'task' } }
@@ -58,7 +55,6 @@ const NEW_PARAMS: Record<string, NewActionKind> = {
   commande: 'command',
   service: 'service',
   agent: 'agent',
-  planifier: 'schedule',
 }
 
 /** La valeur de `?nouvelle=` qui ouvre cette création : un lien venu d'ailleurs l'écrit. */
@@ -66,7 +62,7 @@ export function newActionParam(kind: NewActionKind): string {
   return Object.entries(NEW_PARAMS).find(([, entry]) => entry === kind)![0]
 }
 
-/** `?nouvelle=` : l'éditeur pré-réglé, ou le choix d'une action à planifier ; null sinon. */
+/** `?nouvelle=` : l'éditeur pré-réglé ; null sinon. */
 export function actionPanelOf(value: string | null): ActionPanel | null {
   const kind = value === null ? undefined : NEW_PARAMS[value]
   return kind ? newActionPanel(kind) : null
@@ -93,8 +89,6 @@ export function panelLabel(panel: ActionPanel, item: Automation | null, t: Trans
   switch (panel.mode) {
     case 'edit':
       return panel.seed.from ? t('actionDrawer.label.edit', { label: panel.seed.from.label }) : t('actionDrawer.label.new')
-    case 'pick':
-      return t('actionDrawer.label.pick')
     case 'run':
       return t('actionDrawer.label.run', { label: item?.label ?? '' })
     case 'detail':
@@ -109,11 +103,6 @@ export function panelLabel(panel: ActionPanel, item: Automation | null, t: Trans
 export function editorKey(seed: EditorSeed): string {
   const from = seed.from ? `from:${seed.from.id}` : seed.draft ? 'draft' : 'new'
   return [from, seed.schedule ? 'when' : 'what', seed.preset?.what ?? '', seed.preset?.kind ?? ''].join('|')
-}
-
-/** Ce que « Planifier une action existante » propose : ni le déjà planifié, ni ce qui attend une relecture. */
-export function pickable(items: readonly Automation[]): Automation[] {
-  return items.filter((item) => !item.schedule && !item.review)
 }
 
 /* ------------------------------------------------------------------ la relecture (DET-4) */
@@ -137,10 +126,10 @@ export type ReviewContent =
 
 export function reviewOf(item: Automation): ReviewContent | null {
   if (!item.review) return null
-  if (item.source.kind === 'task') {
-    return item.source.task.check ? { kind: 'script', script: item.source.task.check.script } : null
+  if (item.source.type === 'agent') {
+    return item.source.check ? { kind: 'script', script: item.source.check.script } : null
   }
-  const { command, subdir, url, approved } = item.source.action
+  const { command, subdir, url, approved } = item.source
   const changes: ReviewChange[] = []
   if (approved) {
     const now: Record<ReviewField, string | null> = { command, subdir, url }
@@ -200,13 +189,13 @@ export type Origin =
 
 /** Proposée par un agent dans une session (la dernière qui l'a écrite), ou créée par toi. */
 export function originOf(item: Automation): Origin {
-  if (item.source.kind === 'action') {
-    const { agentConversationId, agentConversationTitle, createdAt } = item.source.action
+  if (item.source.type === 'command') {
+    const { agentConversationId, agentConversationTitle, createdAt } = item.source
     return agentConversationId
       ? { by: 'agent', conversationId: agentConversationId, title: agentConversationTitle, at: createdAt }
       : { by: 'you', at: createdAt }
   }
-  return { by: 'you', at: item.source.task.createdAt }
+  return { by: 'you', at: item.source.createdAt }
 }
 
 /* ------------------------------------------------------------------ la pause (DET-11) */

@@ -198,7 +198,7 @@ try {
   const { default: Database } = await import(join(serverDir, 'node_modules/better-sqlite3/lib/index.js'))
   const db = new Database(join(data, 'data', 'solera.db'))
   const script = 'echo "proposé par un agent"; exit 10'
-  db.prepare("UPDATE scheduled_tasks SET check_script = ?, check_approved_at = NULL, check_proposed_by = 'agent' WHERE id = ?").run(script, task.id)
+  db.prepare("UPDATE actions SET check_script = ?, check_approved_at = NULL, check_proposed_by = 'agent' WHERE id = ?").run(script, task.id)
   const owner = db.prepare('SELECT owner_id AS id FROM projects WHERE id = ?').get(project.id).id
   const now = Date.now()
   const threadEvents = [
@@ -222,7 +222,7 @@ try {
   // en a converti les fins de ligne à l'affichage. Un `\r` ne passe plus par l'API :
   // on le pose en base, comme une ligne écrite avant la normalisation.
   const crlf = script.replace('; ', '\r\n')
-  db.prepare('UPDATE scheduled_tasks SET check_script = ? WHERE id = ?').run(crlf, task.id)
+  db.prepare('UPDATE actions SET check_script = ? WHERE id = ?').run(crlf, task.id)
   await openDetail()
   await detail.getByRole('button', { name: 'Modifier', exact: true }).click()
   const untouched = page.getByRole('dialog', { name: 'Modifier « Veille avec vérification »', exact: true })
@@ -233,7 +233,7 @@ try {
   task = await mine()
   assert.equal(task.check.approved, false, 'Saving the task must not approve a script nobody touched')
   assert.equal(task.check.script, crlf)
-  db.prepare('UPDATE scheduled_tasks SET check_script = ? WHERE id = ?').run(script, task.id)
+  db.prepare('UPDATE actions SET check_script = ? WHERE id = ?').run(script, task.id)
   db.close()
   // À relire, la tuile ne propose que « Relire » : le lancement passe par l'API, que le
   // serveur doit refuser de jouer tant que le script n'est pas validé.

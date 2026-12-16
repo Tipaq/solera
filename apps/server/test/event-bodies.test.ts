@@ -120,8 +120,8 @@ test('corps : une grosse entrée garde l’identité du sous-agent et le résum�
   assert.equal(projected[0]!.type === 'tool.started' && (projected[0]!.input as { subagent_type: string }).subagent_type, 'Explore')
   assert.equal(projected[1]!.type === 'tool.started' && (projected[1]!.input as { check_script: string }).check_script, 'echo ok')
   assert.equal(projected[2]!.type === 'tool.completed' && projected[2]!.output, text.slice(0, 512))
-  const { scheduledTaskIdOf } = await import('../../web/src/lib/solera-tools.js')
-  assert.equal(projected[2]!.type === 'tool.completed' && scheduledTaskIdOf(projected[2]!.output as string), id)
+  const { scheduledTaskIdsOf } = await import('../../web/src/lib/solera-tools.js')
+  assert.equal(projected[2]!.type === 'tool.completed' && scheduledTaskIdsOf(projected[2]!.output as string)[0], id)
 })
 
 test('corps : un ancien événement illisible se montre en erreur au lieu de casser la relecture', (t) => {

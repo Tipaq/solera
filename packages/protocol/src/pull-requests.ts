@@ -11,7 +11,6 @@ export type PullRequestReviewState =
   | 'reviewing'
   | 'changes'
   | 'approved'
-  | 'escalated'
   | 'closed'
   | 'to_merge'
   | 'merging'

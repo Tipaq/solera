@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { and, asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
-import { projects, scheduledRuns, scheduledTasks, users, type ProjectRow, type ScheduledTaskRow, type UserRow } from '@solera/db'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { actions, asAgentAction, projects, scheduledRuns, users, type ProjectRow, type AgentActionRow, type UserRow } from '@solera/db'
 import {
   approveScheduleCheckBodySchema,
   createScheduledTaskBodySchema,
@@ -50,19 +50,37 @@ import { requireUser } from '../require-user.js'
  * permissions qu'il a choisies, et un autre compte n'a pas à les élargir à sa place.
  * Hors projet, lisibles et modifiables par leur seul créateur.
  */
+export interface AgentActionHandlers {
+  list: (request: FastifyRequest) => Promise<ScheduledTaskDto[]>
+  createInProject: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>
+  createScoped: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>
+  patch: (request: FastifyRequest) => Promise<ScheduledTaskDto>
+  remove: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>
+  revokeGrant: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>
+  run: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>
+  checkTestInProject: (request: FastifyRequest) => Promise<ScheduleCheckResultDto>
+  checkTestScoped: (request: FastifyRequest) => Promise<ScheduleCheckResultDto>
+  approveCheck: (request: FastifyRequest) => Promise<ScheduledTaskDto>
+}
+
+/**
+ * Les gestionnaires des tâches d'agent. Le contrat unique `/api/actions` les appelle ;
+ * les anciens chemins `/api/schedules*` restent enregistrés ici, comme alias, le temps
+ * de la transition.
+ */
 export function registerScheduleRoutes(
   app: FastifyInstance,
   ctx: AppContext,
   sessions: SessionManager,
   registry: AgentRegistry,
   tasks: TaskScheduler,
-): void {
+): AgentActionHandlers {
   const assertAdmin = (userId: string) => {
     const user = ctx.db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId)).get()
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
   }
 
-  const loadWritable = (taskId: string, userId: string): ScheduledTaskRow => loadWritableTask(ctx.db, taskId, userId)
+  const loadWritable = (taskId: string, userId: string): AgentActionRow => loadWritableTask(ctx.db, taskId, userId)
 
   /**
    * Une tâche que ses tirs ne pourraient pas tenir est refusée dès sa création (D15,
@@ -80,7 +98,7 @@ export function registerScheduleRoutes(
     if (projectId !== null) await sessions.environments.assertAvailable(projectId, environment)
   }
 
-  const one = (row: ScheduledTaskRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
+  const one = (row: AgentActionRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
 
   /** Le dernier tir qui a ouvert une session : ce que l'essai d'un script reçoit comme précédent. */
   const previousRun = (taskId: string) =>
@@ -122,45 +140,48 @@ export function registerScheduleRoutes(
   }
 
   /** Toutes les tâches visibles, tous projets confondus : la sidebar les range par projet. */
-  app.get('/api/schedules', async (request): Promise<ScheduledTaskDto[]> => {
+  const list = async (request: FastifyRequest): Promise<ScheduledTaskDto[]> => {
     const user = requireUser(request)
     const rows = ctx.db
-      .select({ task: scheduledTasks })
-      .from(scheduledTasks)
+      .select({ task: actions })
+      .from(actions)
       // Externe : une tâche sans projet n'appartient qu'à son créateur, et une jointure
       // interne la ferait disparaître de la liste au lieu de la ranger à part.
-      .leftJoin(projects, eq(projects.id, scheduledTasks.projectId))
+      .leftJoin(projects, eq(projects.id, actions.projectId))
       .where(
-        or(
-          eq(projects.ownerId, user.id),
-          eq(projects.visibility, 'shared'),
-          and(isNull(scheduledTasks.projectId), eq(scheduledTasks.userId, user.id)),
+        and(
+          eq(actions.type, 'agent'),
+          or(
+            eq(projects.ownerId, user.id),
+            eq(projects.visibility, 'shared'),
+            and(isNull(actions.projectId), eq(actions.userId, user.id)),
+          ),
         ),
       )
-      .orderBy(asc(scheduledTasks.createdAt))
+      .orderBy(asc(actions.createdAt))
       .all()
     return tasksToDto(
       ctx.db,
-      rows.map((row) => row.task),
+      rows.map((row) => asAgentAction(row.task)),
     )
-  })
+  }
 
-  app.post('/api/projects/:id/schedules', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  const createInProject = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createScheduledTaskBodySchema.parse(request.body)
     return reply.status(201).send(await create(user, requireVisibleProject(ctx.db, id, user.id), 'project', body))
-  })
+  }
 
   /** Création depuis la page Planifiées : dans un projet, le vault, l'instance ou nulle part. */
-  app.post('/api/schedules', async (request, reply) => {
+  const createScoped = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request)
     const { scope, projectId, ...body } = createScopedScheduledTaskBodySchema.parse(request.body)
     const { project } = resolveTarget(user, { scope, projectId })
     return reply.status(201).send(await create(user, project, scope, body))
-  })
+  }
 
-  app.patch('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
+  const patch = async (request: FastifyRequest): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateScheduledTaskBodySchema.parse(request.body)
@@ -170,9 +191,9 @@ export function registerScheduleRoutes(
       : undefined
     await assertRunnable(task.projectId, body.confined === undefined ? task.confined : body.confined, config ?? parseAgentConfig(task.config))
     return one(updateScheduledTask(ctx.db, task, { ...body, config }))
-  })
+  }
 
-  app.delete('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  const remove = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
@@ -183,35 +204,35 @@ export function registerScheduleRoutes(
     // Ce que sa vérification gardait d'un tir à l'autre ne sert plus à personne.
     await rm(checkStateDir(ctx.config.paths.scheduleState, id), { recursive: true, force: true })
     return reply.status(204).send()
-  })
+  }
 
   /**
    * Révoque un accord durable de la tâche (#689) : la demande suivante d'un tir, celui en
    * cours compris, est de nouveau posée. Mêmes droits que pour modifier la tâche.
    */
-  app.delete('/api/schedules/:id/grants/:grantId', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  const revokeGrant = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request)
     const { id, grantId } = request.params as { id: string; grantId: string }
     loadWritable(id, user.id)
     if (!revokeTaskGrant(ctx.db, id, grantId)) throw notFound('task_grant_not_found', 'Grant not found.')
     return reply.status(204).send()
-  })
+  }
 
   /** « Lancer maintenant » : un tir hors cadence, qui ne décale pas le suivant. */
-  app.post('/api/schedules/:id/run', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+  const run = async (request: FastifyRequest, reply: FastifyReply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
     const body = runScheduleBodySchema.parse(request.body ?? {})
     return reply.status(201).send(runToDto(await tasks.runNow(id, { skipCheck: body.skipCheck })))
-  })
+  }
 
   /**
    * Joue un script de vérification sans rien lancer, celui du formulaire, enregistré ou
    * non. C'est exécuter du code sur le serveur : réservé à qui peut modifier la tâche,
    * ou en créer une dans ce projet. L'état gardé entre deux tirs n'est pas touché.
    */
-  app.post('/api/projects/:id/schedules/check-test', async (request): Promise<ScheduleCheckResultDto> => {
+  const checkTestInProject = async (request: FastifyRequest): Promise<ScheduleCheckResultDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = testScheduleCheckBodySchema.parse(request.body)
@@ -220,7 +241,7 @@ export function registerScheduleRoutes(
     if (task && task.projectId !== project.id) throw notFound('schedule_not_found', 'Scheduled task not found.')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
-      taskName: task?.name ?? '',
+      taskName: task?.label ?? '',
       projectId: project.id,
       cwd: project.workspacePath,
       // Sans tâche, un dossier vide : l'essai le copie sans jamais y écrire.
@@ -230,13 +251,13 @@ export function registerScheduleRoutes(
       previous: task ? previousRun(task.id) : null,
       timeoutMs: body.timeoutSeconds * 1000,
     })
-  })
+  }
 
   /**
    * L'essai depuis la page Planifiées : joué où la portée tourne, avec les droits de sa
    * création. Une tâche existante doit avoir cette portée, et ce projet.
    */
-  app.post('/api/schedules/check-test', async (request): Promise<ScheduleCheckResultDto> => {
+  const checkTestScoped = async (request: FastifyRequest): Promise<ScheduleCheckResultDto> => {
     const user = requireUser(request)
     const body = testScopedScheduleCheckBodySchema.parse(request.body)
     const { project, directory } = resolveTarget(user, body)
@@ -247,7 +268,7 @@ export function registerScheduleRoutes(
     const stateDir = checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
-      taskName: task?.name ?? '',
+      taskName: task?.label ?? '',
       projectId: project?.id ?? '',
       cwd: project?.workspacePath ?? directory ?? stateDir,
       stateDir,
@@ -256,13 +277,27 @@ export function registerScheduleRoutes(
       previous: task ? previousRun(task.id) : null,
       timeoutMs: body.timeoutSeconds * 1000,
     })
-  })
+  }
 
   /** Valide le script qu'un agent a proposé, tel qu'il a été relu. */
-  app.post('/api/schedules/:id/check/approve', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
+  const approveCheck = async (request: FastifyRequest): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = approveScheduleCheckBodySchema.parse(request.body)
     return one(approveScheduleCheck(ctx.db, loadWritable(id, user.id), body.script))
-  })
+  }
+
+  const changed = { onResponse: listsChanged(sessions.statusBus) }
+  app.get('/api/schedules', list)
+  app.post('/api/projects/:id/schedules', changed, createInProject)
+  app.post('/api/schedules', createScoped)
+  app.patch('/api/schedules/:id', changed, patch)
+  app.delete('/api/schedules/:id', changed, remove)
+  app.delete('/api/schedules/:id/grants/:grantId', changed, revokeGrant)
+  app.post('/api/schedules/:id/run', changed, run)
+  app.post('/api/projects/:id/schedules/check-test', checkTestInProject)
+  app.post('/api/schedules/check-test', checkTestScoped)
+  app.post('/api/schedules/:id/check/approve', changed, approveCheck)
+
+  return { list, createInProject, createScoped, patch, remove, revokeGrant, run, checkTestInProject, checkTestScoped, approveCheck }
 }
