@@ -59,9 +59,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...FILING_TOOLS,
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
-  // Remplacés par `manage_actions` (#771), toujours appelables pour les clients qui migrent.
-  asLegacy(registerActionTool),
+  // Remplacés par `manage_actions` (#771) : appelables, sans être annoncés.
   asLegacy(listActionsTool),
+  asLegacy(registerActionTool),
   asLegacy(scheduleTaskTool),
   ...CARD_TOOLS,
   setProjectImageTool,

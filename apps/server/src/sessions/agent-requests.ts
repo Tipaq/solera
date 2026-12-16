@@ -115,7 +115,7 @@ import {
 import { assertUsableWorkspace, insertProject } from '../projects/create.js'
 import { defaultBase } from '../worktrees/assess.js'
 import type { WorktreeStatusService } from '../worktrees/status-service.js'
-import { createScheduledTask, findAgentAction, updateScheduledTask } from '../scheduler/tasks.js'
+import { createScheduledTask, findAgentAction, updateScheduledTask, type ScheduledTaskInput } from '../scheduler/tasks.js'
 import { readUserSettings } from '../settings/user-settings.js'
 import { createWorktree } from '../worktrees/create.js'
 import { resolveConversationCwd } from '../workspace.js'
@@ -1375,50 +1375,47 @@ export class AgentRequests {
   }
 
   /**
-   * Modifie une tâche planifiée du projet (`id`), les champs donnés seulement. Le même
-   * garde-fou qu'une création, et un script de vérification changé attend la relecture
-   * de l'utilisateur.
+   * Modifie une tâche planifiée du projet (`schedule_task` avec `id`) : seuls les champs
+   * donnés changent. Le CLI, le modèle et l'effort ne se changent pas ici, ils se
+   * choisissent à la création ; un script de vérification changé attend la relecture.
    */
-  private async updateAgentTask(
-    requester: Requester,
-    project: ProjectRow,
-    payload: Record<string, unknown>,
-  ): Promise<string> {
+  private updateAgentTask(requester: Requester, project: ProjectRow, payload: Record<string, unknown>): string {
     const id = typeof payload.id === 'string' ? payload.id.trim() : ''
-    const task = id ? findAgentAction(this.ctx.db, id) : undefined
+    if (!id) throw new Refusal('Le paramètre `id` est requis pour modifier une tâche (voir manage_actions, type `list`).')
+    const task = findAgentAction(this.ctx.db, id)
     if (!task || task.projectId !== project.id) {
-      throw new Refusal('Tâche planifiée introuvable dans ce projet : manage_actions (type `list`) donne les identifiants.')
+      throw new Refusal(`Aucune tâche planifiée \`${id}\` dans ce projet : \`manage_actions\` (type \`list\`) donne les identifiants.`)
     }
-    const patch: Parameters<typeof updateScheduledTask>[2] = {}
+    if (task.userId !== requester.userId) {
+      throw new Refusal('Refusé : seul le créateur de la tâche peut la modifier par un agent. L’utilisateur peut le faire depuis la vue Planification.')
+    }
+
+    const patch: Partial<ScheduledTaskInput> = {}
     if (payload.name !== undefined) {
       const name = typeof payload.name === 'string' ? payload.name.trim() : ''
       if (!name || name.length > MAX_SCHEDULE_NAME_CHARS) {
-        throw new Refusal(`\`name\` : un nom court, ${MAX_SCHEDULE_NAME_CHARS} caractères au plus.`)
+        throw new Refusal(`\`name\` est un texte de ${MAX_SCHEDULE_NAME_CHARS} caractères au plus.`)
       }
       patch.name = name
     }
     if (payload.prompt !== undefined) {
       const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : ''
       if (!prompt || prompt.length > MAX_SCHEDULE_PROMPT_CHARS) {
-        throw new Refusal(`\`prompt\` : la consigne rejouée à chaque tir, ${MAX_SCHEDULE_PROMPT_CHARS} caractères au plus.`)
+        throw new Refusal(`\`prompt\` est un texte de ${MAX_SCHEDULE_PROMPT_CHARS} caractères au plus.`)
       }
       patch.prompt = prompt
     }
-    if (['every_minutes', 'cron', 'at'].some((key) => payload[key] !== undefined)) patch.cadence = parseAgentCadence(payload)
-    if (payload.on_demand !== undefined) {
-      if (typeof payload.on_demand !== 'boolean') throw new Refusal('`on_demand` vaut `true` ou `false`.')
-      patch.onDemand = payload.on_demand
+    const cadenceGiven = ['every_minutes', 'cron', 'at'].some((key) => payload[key] !== undefined)
+    if (cadenceGiven) patch.cadence = parseAgentCadence(payload)
+    for (const key of ['on_demand', 'enabled'] as const) {
+      if (payload[key] !== undefined && typeof payload[key] !== 'boolean') throw new Refusal(`\`${key}\` vaut \`true\` ou \`false\`.`)
     }
+    if (payload.on_demand !== undefined) patch.onDemand = payload.on_demand as boolean
+    if (payload.enabled !== undefined) patch.enabled = payload.enabled as boolean
     if (payload.worktree_mode !== undefined) {
       const mode = scheduleWorktreeModeSchema.safeParse(payload.worktree_mode)
-      if (!mode.success) throw new Refusal('`worktree_mode` vaut `root` (à la racine du projet) ou `new` (un worktree neuf par tir).')
+      if (!mode.success) throw new Refusal('`worktree_mode` vaut `root` ou `new`.')
       patch.worktreeMode = mode.data
-    }
-    if (payload.overlap !== undefined) {
-      if (payload.overlap !== 'skip' && payload.overlap !== 'wait') {
-        throw new Refusal('`overlap` vaut `skip` (sauter le tir) ou `wait` (attendre la fin du précédent).')
-      }
-      patch.overlapPolicy = payload.overlap
     }
     if (payload.max_duration_minutes !== undefined) {
       const minutes = payload.max_duration_minutes
@@ -1434,6 +1431,10 @@ export class AgentRequests {
       }
       patch.replyTimeoutMinutes = minutes
     }
+    if (payload.overlap !== undefined) {
+      if (payload.overlap !== 'skip' && payload.overlap !== 'wait') throw new Refusal('`overlap` vaut `skip` ou `wait`.')
+      patch.overlapPolicy = payload.overlap
+    }
     if (payload.check_script !== undefined) {
       const script = checkScriptSchema.safeParse(payload.check_script)
       if (!script.success) throw new Refusal(`\`check_script\` est le texte du script, ${MAX_CHECK_SCRIPT_CHARS} caractères au plus.`)
@@ -1446,22 +1447,14 @@ export class AgentRequests {
       }
       patch.checkTimeoutSeconds = timeout.data
     }
-    if (payload.agent !== undefined || payload.model !== undefined || payload.effort !== undefined) {
-      const agent = this.parseAgent(payload.agent, task.agent)
-      patch.agent = agent
-      patch.config = await this.launchConfig(agent, project, task.userId, payload)
-    }
-    if (Object.keys(patch).length === 0) throw new Refusal('Rien à modifier : donne au moins un champ avec `id`.')
-    let updated
-    try {
-      updated = updateScheduledTask(this.ctx.db, task, patch, requester.id || null)
-    } catch (err) {
-      throw new Refusal(`Tâche non modifiée : ${err instanceof Error ? err.message : String(err)}`)
-    }
+    if (Object.keys(patch).length === 0) throw new Refusal('Aucun champ à modifier : donne au moins un champ en plus de `id`.')
+
+    const updated = updateScheduledTask(this.ctx.db, task, patch, requester.id || null)
+    const when = updated.nextRunAt ? `prochain tir ${new Date(updated.nextRunAt).toLocaleString('fr-FR')}` : 'pas de prochain tir'
     return [
-      `Tâche planifiée « ${updated.label} » modifiée, id ${updated.id}.`,
-      patch.checkScript
-        ? "Le script de vérification changé attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés."
+      `Tâche planifiée « ${updated.label} » modifiée (id ${updated.id}) : ${Object.keys(payload).filter((key) => key !== 'id').join(', ')} ; ${updated.scheduleEnabled ? when : 'en pause'}.`,
+      patch.checkScript !== undefined && updated.checkScript
+        ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés."
         : null,
     ]
       .filter(Boolean)
@@ -1629,8 +1622,7 @@ export class AgentRequests {
         const named = this.ctx.db
           .select()
           .from(projects)
-          // `lower()` de SQLite ne plie que l'ASCII : « Élan » et « élan » ne se confondent pas.
-          .where(and(isNull(projects.archivedAt), sql`lower(${projects.name}) = lower(${destinationId})`))
+          .where(and(isNull(projects.archivedAt), sql`lower(${projects.name}) = ${destinationId.toLowerCase()}`))
           .all()
           .filter((row) => canSeeProject(row, target.userId))
         ambiguous = named.length > 1 ? named.map((row) => row.id) : []

@@ -1,9 +1,9 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { z } from 'zod4'
-import { actions, asAgentAction, asCommandAction, type CommandActionRow } from '@solera/db'
+import { actions, asAgentAction, asCommandAction, type AgentActionRow, type CommandActionRow } from '@solera/db'
 import { DEFAULT_SCHEDULE_DURATION_MINUTES, MAX_ACTION_COMMAND_CHARS, MAX_ACTION_LABEL_CHARS } from '@solera/protocol'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectScope, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
+import { defineTool, listedAs, projectScope, projectSession, toolText, type McpToolResult } from '../mcp/tools.js'
 import { scheduleTaskTool } from '../scheduler/mcp-tools.js'
 import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
@@ -181,10 +181,27 @@ export const listActionsTool = defineTool({
   },
 })
 
-/** Les tâches planifiées du projet : les sessions d'agent que Solera rejoue à leur cadence. */
-function renderAgentTasks(ctx: McpToolContext): string {
+/** Les tâches planifiées du projet, dites comme les commandes : id, cadence, prochain tir. */
+function renderAgentTasks(tasks: AgentActionRow[]): string {
+  return tasks
+    .map((task) => {
+      const cadence = task.cadence ? describeCadenceText(task.cadence) : null
+      const rule = cadence ?? 'sans cadence, à la demande seulement'
+      const state = !task.scheduleEnabled
+        ? ', en pause'
+        : task.nextRunAt
+          ? `, prochain tir ${new Date(task.nextRunAt).toLocaleString('fr-FR')}`
+          : ''
+      const prompt = task.prompt.length > 200 ? `${task.prompt.slice(0, 200)}…` : task.prompt
+      return `- « ${task.label} » (tâche planifiée, ${task.agent}, id \`${task.id}\`) : ${rule}${state}\n  ${prompt.replace(/\n/g, ' ⏎ ')}`
+    })
+    .join('\n')
+}
+
+/** `list` de `manage_actions` : les commandes, puis les tâches planifiées du projet. */
+function listAll(ctx: Parameters<typeof listActionsTool.handler>[1]): McpToolResult {
   const { projectId } = projectScope(ctx)
-  const rows = ctx.app.db
+  const tasks = ctx.app.db
     .select()
     .from(actions)
     .where(and(eq(actions.projectId, projectId), eq(actions.type, 'agent')))
@@ -192,14 +209,11 @@ function renderAgentTasks(ctx: McpToolContext): string {
     .limit(ACTION_LIMIT)
     .all()
     .map(asAgentAction)
-  if (rows.length === 0) return 'Aucune tâche planifiée dans ce projet.'
-  return rows
-    .map((task) => {
-      const cadence = task.cadence ? describeCadenceText(task.cadence) : null
-      const when = cadence ? `${cadence}${task.scheduleEnabled ? '' : ', en pause'}` : 'à la demande'
-      return `- « ${task.label} » (tâche planifiée, ${task.agent}, ${when}, id \`${task.id}\`)`
-    })
-    .join('\n')
+  const commands = listActionsTool.handler({}, ctx) as McpToolResult
+  if (tasks.length === 0) return commands
+  const head = resultText(commands)
+  const none = head.startsWith('Aucune action')
+  return toolText(`${none ? '' : `${head}\n`}${renderAgentTasks(tasks)}`)
 }
 
 /**
@@ -220,35 +234,21 @@ const changeSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('agent'),
       ...scheduleTaskTool.schema.shape,
-      // Une modification ne redonne que ce qui change : `name` et `prompt` ne sont exigés qu'à la création.
       name: scheduleTaskTool.schema.shape.name.optional(),
       prompt: scheduleTaskTool.schema.shape.prompt.optional(),
-      id: ACTION_ID.optional(),
+      id: z.string().describe("Identifiant d'une tâche existante à modifier (voir `list`) : seuls les champs donnés changent. Omettre pour en créer une.").optional(),
+      enabled: z.boolean().describe('Avec `id` : faux met la tâche en pause, vrai la reprend.').optional(),
     })
-    .describe("Crée une tâche planifiée (une session d'agent rejouée à une cadence), ou en modifie une avec `id`, les champs donnés seulement."),
+    .describe("Crée une tâche planifiée (`name` et `prompt` requis), ou modifie (avec `id`) une tâche d'agent existante."),
   z.object({ type: z.literal('remove'), id: ACTION_ID }).describe('Supprime une commande (et arrête son service).'),
 ])
-
-type AgentChange = Record<string, unknown> & { id?: string; name?: string; prompt?: string }
-
-/** Crée une tâche planifiée, ou, avec `id`, modifie celle-là : `schedule_task` ne sait que créer. */
-function changeAgentTask(change: AgentChange, ctx: McpToolContext): Promise<McpToolResult> | McpToolResult {
-  if (change.id !== undefined) {
-    if (!change.id.trim()) return toolText('Le paramètre `id` est vide (voir manage_actions, type `list`).', true)
-    return performRequest(ctx, 'schedule_task', change)
-  }
-  if (!change.name?.trim() || !change.prompt?.trim()) {
-    return toolText('Pour créer une tâche planifiée, `name` et `prompt` sont requis (avec `id`, on modifie une tâche existante).', true)
-  }
-  return scheduleTaskTool.handler(change as never, ctx)
-}
 
 const resultText = (result: McpToolResult) => result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
 
 export const manageActionsTool = defineTool({
   name: 'manage_actions',
   description:
-    "Gère ce que Solera lance pour le projet, en une liste de changements typés (`type`) : `list` donne les actions et leur identifiant ; `command` crée ou modifie (avec `id`) une commande, bouton, service ou commande planifiée ; `agent` crée une tâche planifiée, une session d'agent rejouée à une cadence, ou la modifie (avec `id`) ; `remove` supprime une commande. Une commande créée ou changée attend la validation de l'utilisateur avant son premier lancement. Liste d'abord, pour modifier plutôt que doubler. `run_action` lance une commande.",
+    "Gère ce que Solera lance pour le projet, en une liste de changements typés (`type`) : `list` donne les actions et leur identifiant ; `command` crée ou modifie (avec `id`) une commande, bouton, service ou commande planifiée ; `agent` crée ou modifie (avec `id`) une tâche planifiée, une session d'agent rejouée à une cadence ; `remove` supprime une commande. Une commande créée ou changée attend la validation de l'utilisateur avant son premier lancement. Liste d'abord, pour modifier plutôt que doubler. `run_action` lance une commande.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -264,10 +264,13 @@ export const manageActionsTool = defineTool({
     for (const [index, change] of changes.entries()) {
       const { type, ...args } = change
       let result: McpToolResult
-      if (type === 'list') {
-        const commands = resultText(await listActionsTool.handler({}, ctx))
-        result = toolText(`${commands}\nTâches planifiées :\n${renderAgentTasks(ctx)}`)
-      } else if (type === 'agent') result = await changeAgentTask(args as AgentChange, ctx)
+      if (type === 'list') result = listAll(ctx)
+      else if (type === 'agent') {
+        const task = args as { id?: string; name?: string; prompt?: string }
+        result = task.id
+          ? await performRequest(ctx, 'schedule_task', task)
+          : await scheduleTaskTool.handler({ ...args, name: task.name ?? '', prompt: task.prompt ?? '' } as never, ctx)
+      }
       else if (type === 'remove') result = await registerActionTool.handler({ ...args, remove: true } as never, ctx)
       else result = await registerActionTool.handler(args as never, ctx)
       lines.push(`${index + 1}. ${type} : ${resultText(result)}`)
