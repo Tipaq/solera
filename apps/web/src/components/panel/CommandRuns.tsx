@@ -14,7 +14,7 @@ import {
   panelRowClass,
   panelToolClass,
 } from '@solera/ui'
-import { useActions, useRunAction } from '../../lib/actions'
+import { commandsOf, useActions, useRunAction } from '../../lib/actions'
 import { commandLine, issueCount, lastLine, outputTail, summarize, workspacePath, type FailedTest, type LintFile, type OutputSummary } from '../../lib/command-output'
 import { commandRunsOf, runMeta, runSentence, type CommandRun } from '../../lib/command-runs'
 import { relativeDate } from '../../lib/dates'
@@ -53,7 +53,7 @@ const POLL_MS = 10_000
 export function useCommandRuns(projectId: string, conversationId?: string): CommandRun[] {
   const { data: terminals } = useTerminals(projectId, true, POLL_MS)
   const { data: actions } = useActions()
-  return useMemo(() => commandRunsOf(terminals ?? [], actions ?? [], conversationId), [terminals, actions, conversationId])
+  return useMemo(() => commandRunsOf(terminals ?? [], commandsOf(actions ?? []), conversationId), [terminals, actions, conversationId])
 }
 
 /** Le résumé d'une sortie, calculé hors du chemin de la frappe. */

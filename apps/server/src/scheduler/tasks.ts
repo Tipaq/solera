@@ -130,6 +130,7 @@ export function tasksToDto(db: Db, rows: AgentActionRow[]): ScheduledTaskDto[] {
         : [],
     )
     return {
+      type: 'agent',
       id: row.id,
       projectId: row.projectId,
       scope: row.scope,

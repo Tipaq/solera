@@ -146,7 +146,7 @@ export const inScopes = (key: string, scopes: readonly string[]): boolean => sco
 
 /* ------------------------------------------------------------------ l'adresse (AO-7) */
 
-/** Le détail d'une action, par son identifiant d'onglet (`a-<id>`, `t-<id>`). */
+/** Le détail d'une action, par son identifiant d'onglet (l'identifiant de l'action). */
 export const ACTION_PARAM = 'action'
 
 /** Ce que l'adresse dit du tiroir : `?action=` et `?nouvelle=`. */
@@ -157,8 +157,8 @@ export interface PanelAddress {
 
 /**
  * Le tiroir qu'une adresse ouvre : `?action=` le détail (un lien de l'Aperçu, du
- * portefeuille, d'un `ServiceMark`), `?nouvelle=` l'éditeur pré-réglé ou le choix d'une
- * action à planifier. Le détail l'emporte.
+ * portefeuille, d'un `ServiceMark`), `?nouvelle=` l'éditeur pré-réglé.
+ * Le détail l'emporte.
  */
 export function panelFromAddress(address: PanelAddress): ActionPanel | null {
   return address.action ? detailPanel(address.action) : actionPanelOf(address.nouvelle)
@@ -167,7 +167,7 @@ export function panelFromAddress(address: PanelAddress): ActionPanel | null {
 /**
  * L'adresse d'un tiroir, dans les deux sens : le détail écrit `?action=`, et le garde
  * quand on le modifie, le planifie ou suit son passage ; fermer retire les deux. Une
- * création ou un choix garde le `?nouvelle=` qui l'a ouvert, sans en écrire un.
+ * création garde le `?nouvelle=` qui l'a ouvert, sans en écrire un.
  */
 export function panelAddress(panel: ActionPanel | null, nouvelle: string | null): PanelAddress {
   if (panel === null) return { action: null, nouvelle: null }
@@ -181,8 +181,6 @@ export function panelAddress(panel: ActionPanel | null, nouvelle: string | null)
       const named = panel.back ?? panel.seed.from?.id ?? null
       return named ? { action: named, nouvelle: null } : { action: null, nouvelle }
     }
-    case 'pick':
-      return { action: null, nouvelle }
   }
 }
 

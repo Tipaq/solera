@@ -21,6 +21,7 @@ import {
   scheduledRuns,
   actions,
 } from '@solera/db'
+import { createAction } from '../actions/actions.js'
 import { hashPassword } from '../auth/passwords.js'
 import { loadConfig } from '../config.js'
 import { migrationsFolder, runPendingMigrations } from '../migrations.js'
@@ -1978,6 +1979,29 @@ Check the installed CLIs against their latest releases: run \`claude --version\`
       error: null,
       summary: null,
     })),
+  )
+
+  // Les trois autres sortes d'actions de Nimbus, créées comme l'interface le fait (donc
+  // relues : `approvedAt` posé) : une commande à la demande, un service, une commande
+  // planifiée qui ne part qu'à sa cadence.
+  createAction(db, nimbusId, { label: 'Run tests', kind: 'task', command: 'pnpm test' }, null)
+  createAction(
+    db,
+    nimbusId,
+    { label: 'Dev server', kind: 'service', command: 'pnpm dev --host 127.0.0.1', url: 'http://127.0.0.1:{port}' },
+    null,
+  )
+  createAction(
+    db,
+    nimbusId,
+    {
+      label: 'Nightly backup',
+      kind: 'task',
+      command: './scripts/backup.sh',
+      onDemand: false,
+      schedule: { cadence: { kind: 'cron', expression: '30 2 * * *' }, enabled: true, maxDurationMinutes: 15 },
+    },
+    null,
   )
 
   // La demande de permission en attente, telle que le serveur l'aurait posée.

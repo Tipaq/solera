@@ -30,7 +30,7 @@ const schedule = (nextRunAt: number | null, enabled = true) =>
 
 /** Une tâche d'agent, dans sa portée. */
 const agent = (id: string, scope: ScheduleScope, projectId: string | null, over: Partial<Automation> = {}): Automation => ({
-  id: `t-${id}`,
+  id,
   projectId,
   label: id,
   description: null,
@@ -43,13 +43,13 @@ const agent = (id: string, scope: ScheduleScope, projectId: string | null, over:
   live: null,
   review: null,
   failStreak: 0,
-  source: { kind: 'task', task: { id, scope, projectId } as ScheduledTaskDto },
+  source: { type: 'agent', id, scope, projectId } as ScheduledTaskDto,
   ...over,
 })
 
 /** Une commande de projet. */
 const command = (id: string, projectId: string, over: Partial<Automation> = {}): Automation => ({
-  id: `a-${id}`,
+  id,
   projectId,
   label: id,
   description: null,
@@ -62,7 +62,7 @@ const command = (id: string, projectId: string, over: Partial<Automation> = {}):
   live: null,
   review: null,
   failStreak: 0,
-  source: { kind: 'action', action: {} as never },
+  source: { type: 'command' } as never,
   ...over,
 })
 
@@ -98,12 +98,12 @@ const ids = (items: readonly PlannedItem[]) => items.map((item) => item.id)
 test('matchesPlannedQuery : libellé, prompt, commande et nom de la portée', () => {
   const find = (query: string) => ids(PLANNED.filter((item) => matchesPlannedQuery(item, query, t)))
   assert.deepEqual(find('  '), ids(PLANNED))
-  assert.deepEqual(find('BACKUP.sh'), ['a-backup'])
-  assert.deepEqual(find('prompt de notes'), ['t-notes'])
+  assert.deepEqual(find('BACKUP.sh'), ['backup'])
+  assert.deepEqual(find('prompt de notes'), ['notes'])
   // La description n'en fait pas partie (PLF-2).
   assert.deepEqual(ids(PLANNED.filter((item) => matchesPlannedQuery({ ...item, description: 'zébu' }, 'zébu', t))), [])
-  assert.deepEqual(find('savoir'), ['t-notes'])
-  assert.deepEqual(find('nimbus'), ['a-backup', 't-script'])
+  assert.deepEqual(find('savoir'), ['notes'])
+  assert.deepEqual(find('nimbus'), ['backup', 'script'])
 })
 
 test('launchWhere : où part un lancement à la main (PLF-9)', () => {

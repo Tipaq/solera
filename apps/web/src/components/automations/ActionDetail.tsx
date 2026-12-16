@@ -22,7 +22,7 @@ import { Link } from 'react-router-dom'
 import type { ProjectActionDto, ScheduledTaskDto } from '@solera/protocol'
 import { Banner, Button, EmptyLine, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
-import { useActionRuns, useRunAction } from '../../lib/actions'
+import { useActionRuns, useRevokeTaskGrant, useRunAction } from '../../lib/actions'
 import {
   LISTED_RUNS,
   firstOpenRun,
@@ -37,12 +37,12 @@ import {
 } from '../../lib/action-panel'
 import { useAutomationMutations } from '../../lib/automations-query'
 import { formatDateTime, formatDuration } from '../../lib/format'
-import { RUN_VERDICTS, VERDICT_FILL, cadenceWords, duplicateDraft, actionOf, fromAction, isService, natureOf, stateSentence, whenWords, type Automation, type UnifiedRun } from '../../lib/automations'
+import { RUN_VERDICTS, VERDICT_FILL, cadenceWords, duplicateDraft, actionOf, automationOf, isService, natureOf, stateSentence, whenWords, type Automation, type UnifiedRun } from '../../lib/automations'
 import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { upcoming } from '../../lib/schedule-rule'
-import { useRevokeTaskGrant, useServerTimeZone } from '../../lib/schedules'
+import { useServerTimeZone } from '../../lib/schedules'
 import { actionInTree, servedInstances, switchTargets, unlessElsewhere, type TreeRef } from '../../lib/served'
 import { useServedIndex } from '../../lib/served-query'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
@@ -73,7 +73,7 @@ function useDetailed<T extends TreeRef>(item: Automation, trees: readonly T[], h
   const { data: runs } = useActionRuns(action?.id ?? null)
   if (!action) return item
   const seen = actionInTree(action, trees, here)
-  return seen === action && !runs ? item : fromAction(seen, runs)
+  return seen === action && !runs ? item : automationOf(seen, runs)
 }
 
 export function ActionDetail({
@@ -312,9 +312,9 @@ export function ActionDetail({
         </ActionBlock>
 
         {/* Les « Toujours pour cette tâche » de ses tirs, révocables ici (#689). */}
-        {item.source.kind === 'task' ? (
+        {item.source.type === 'agent' ? (
           <ActionBlock title={t('actionDetail.block.grants')}>
-            <TaskGrants task={item.source.task} timeZone={timeZone} act={act} />
+            <TaskGrants task={item.source} timeZone={timeZone} act={act} />
           </ActionBlock>
         ) : null}
 
@@ -541,7 +541,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 function What({ item }: { item: Automation }) {
   const t = useTranslate()
   if (item.what === 'agent') {
-    const check = item.source.kind === 'task' ? item.source.task.check : null
+    const check = item.source.type === 'agent' ? item.source.check : null
     const agent = item.agent ?? 'claude'
     return (
       <div className="flex flex-col gap-2">

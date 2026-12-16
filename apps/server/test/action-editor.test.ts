@@ -7,7 +7,7 @@ import type { MessageKey, MessageParams } from '../../web/src/lib/i18n/index.js'
 const { ALL_FIELDS, draftFrom, editorStateOf, headerWhen, linkIsLocalOnly, problemsOf, summaryOf } = await import(
   '../../web/src/lib/action-editor.js'
 )
-const { fromAction, fromTask } = await import('../../web/src/lib/automations.js')
+const { automationOf } = await import('../../web/src/lib/automations.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
 const { fr } = await import('../../web/src/lib/i18n/catalog-fr.js')
 
@@ -23,6 +23,7 @@ const NIGHTLY = { kind: 'cron', expression: '0 3 * * *' } as const
 const EVENING = { kind: 'cron', expression: '0 19 * * 1-5' } as const
 
 const action = (over: Partial<ProjectActionDto> = {}): ProjectActionDto => ({
+  type: 'command',
   id: 'a1',
   projectId: 'p1',
   label: 'Tests',
@@ -49,6 +50,7 @@ const action = (over: Partial<ProjectActionDto> = {}): ProjectActionDto => ({
 })
 
 const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
+  type: 'agent',
   id: 't1',
   projectId: 'p1',
   scope: 'project',
@@ -92,9 +94,9 @@ test('editorStateOf : une nouvelle action est une commande, tâche, à la demand
 })
 
 test('editorStateOf : une tâche hors projet se modifie dans sa portée, sans la changer', () => {
-  const state = editorStateOf({ from: fromTask(task({ projectId: null, scope: 'vault' })) })
+  const state = editorStateOf({ from: automationOf(task({ projectId: null, scope: 'vault' })) })
   assert.deepEqual(state.target, { scope: 'vault' })
-  assert.equal(editorStateOf({ from: fromTask(task()) }).target, null)
+  assert.equal(editorStateOf({ from: automationOf(task()) }).target, null)
 })
 
 test('editorStateOf : target, la portée choisie d’office hors d’un projet (PLF-10)', () => {
@@ -126,7 +128,7 @@ test('editorStateOf : prefill d’une suggestion du dépôt remplit aussi son do
 })
 
 test('editorStateOf : from relit une commande planifiée, son placement et sa branche', () => {
-  const item = fromAction(
+  const item = automationOf(
     action({
       kind: 'service',
       subdir: 'apps/web',
@@ -145,7 +147,7 @@ test('editorStateOf : from relit une commande planifiée, son placement et sa br
   assert.equal(state.pinnedBranch, 'dev')
 
   const scheduled = editorStateOf({
-    from: fromAction(action({ onDemand: false, schedule: { cadence: NIGHTLY, enabled: true, nextRunAt: null, lastRunAt: null, maxDurationMinutes: 30 } })),
+    from: automationOf(action({ onDemand: false, schedule: { cadence: NIGHTLY, enabled: true, nextRunAt: null, lastRunAt: null, maxDurationMinutes: 30 } })),
   })
   assert.equal(scheduled.onDemand, false)
   assert.equal(scheduled.scheduled, true)
@@ -155,12 +157,12 @@ test('editorStateOf : from relit une commande planifiée, son placement et sa br
 
 test('editorStateOf : from relit l’arrêt d’un service planifié', () => {
   const schedule = { cadence: NIGHTLY, enabled: true, nextRunAt: null, lastRunAt: null, maxDurationMinutes: 30, stopCadence: EVENING, nextStopAt: null }
-  const state = editorStateOf({ from: fromAction(action({ kind: 'service', schedule })) })
+  const state = editorStateOf({ from: automationOf(action({ kind: 'service', schedule })) })
   assert.deepEqual(state.stopCadence, EVENING)
 })
 
 test('editorStateOf : from relit une tâche d’agent entière, script compris', () => {
-  const state = editorStateOf({ from: fromTask(task()) })
+  const state = editorStateOf({ from: automationOf(task()) })
   assert.equal(state.what, 'agent')
   assert.equal(state.agent, 'codex')
   assert.equal(state.label, 'Revue nocturne')
@@ -175,7 +177,7 @@ test('editorStateOf : from relit une tâche d’agent entière, script compris',
   assert.equal(state.scheduled, true)
   assert.deepEqual(state.config, task().config)
 
-  const onDemandOnly = editorStateOf({ from: fromTask(task({ cadence: null })) })
+  const onDemandOnly = editorStateOf({ from: automationOf(task({ cadence: null })) })
   assert.equal(onDemandOnly.scheduled, false)
   assert.equal(onDemandOnly.cadence, null)
 })
@@ -351,7 +353,7 @@ test('draftFrom : un agent, sa cadence ou null, où il tourne, ses options', () 
 })
 
 test('draftFrom : le script d’une tâche existante ne repart que s’il a été touché', () => {
-  const existing = editorStateOf({ from: fromTask(task()) })
+  const existing = editorStateOf({ from: automationOf(task()) })
   const untouched = draftFrom(existing, existing.config)
   assert.equal(untouched.what === 'agent' && 'checkScript' in untouched.body, false)
   assert.equal(untouched.what === 'agent' && untouched.body.checkTimeoutSeconds, 30)

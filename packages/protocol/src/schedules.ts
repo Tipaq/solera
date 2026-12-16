@@ -157,6 +157,8 @@ export type ScheduleRunStatus = z.infer<typeof scheduleRunStatusSchema>
 export type ScheduleRunTrigger = 'schedule' | 'manual'
 
 export const createScheduledTaskBodySchema = z.object({
+  /** La nature, pour le contrat unique `/api/actions` ; les alias `/api/schedules` l'omettent. */
+  type: z.literal('agent').optional(),
   name: z.string().trim().min(1).max(MAX_SCHEDULE_NAME_CHARS),
   agent: agentKindSchema,
   config: agentConfigSchema,
@@ -300,6 +302,8 @@ export interface ScheduledTaskCheckDto {
 }
 
 export interface ScheduledTaskDto {
+  /** Discriminant du contrat unique `/api/actions` (voir `ActionDto`). */
+  type: 'agent'
   id: string
   /** Null quand la tâche ne vise aucun projet : portée `vault`, `instance` ou `none`. */
   projectId: string | null

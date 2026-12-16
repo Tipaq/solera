@@ -196,7 +196,7 @@ export function useStatusFeed(): void {
           if (known && !known.some((entry) => entry.id === conversationId)) {
             void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
             // Un fil inconnu est peut-être un tir planifié qui vient de partir.
-            void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
           }
         }
         const metricsChanged = !sameMetrics(metrics.get(conversationId), pushed)
@@ -266,7 +266,6 @@ export function useStatusFeed(): void {
           listsTimer = null
           void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
           void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
-          void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
           void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
           void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
           void queryClient.invalidateQueries({ queryKey: queryKeys.teammates() })

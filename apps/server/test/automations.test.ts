@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActionRunDto, ProjectActionDto, ScheduledRunDto, ScheduledTaskDto, WorktreeDto } from '@solera/protocol'
-import type { ActionInput, Automation } from '../../web/src/lib/automations.js'
+import type { ProjectActionDto, Automation } from '../../web/src/lib/automations.js'
 import type { MessageKey, MessageParams } from '../../web/src/lib/i18n/index.js'
 
-const { NO_FILTERS, RUN_VERDICTS, actionState, automationsOf, cadenceText, draftOf, duplicateDraft, failStreakOf, filterCount, fromAction, fromTask, launchTrees, launcherGroupOf, liveText, matchesFilters, matchesQuery, natureOf, natureWord, picksTree, primaryGestureOf, sectionOf, showsSessionWorks, stateSentence, verdictRuns, whenKind, whenWords } = await import('../../web/src/lib/automations.js')
+const { NO_FILTERS, RUN_VERDICTS, actionState, automationOf, automationsOf, cadenceText, draftOf, duplicateDraft, failStreakOf, filterCount, launchTrees, launcherGroupOf, liveText, matchesFilters, matchesQuery, natureOf, natureWord, picksTree, primaryGestureOf, sectionOf, showsSessionWorks, stateSentence, verdictRuns, whenKind, whenWords } = await import('../../web/src/lib/automations.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
 const { fr } = await import('../../web/src/lib/i18n/catalog-fr.js')
 
@@ -20,7 +20,8 @@ function translator(catalog: Record<string, string>) {
 const t = translator(fr)
 const tEn = translator(en)
 
-const action = (over: Partial<ActionInput> = {}): ActionInput => ({
+const action = (over: Partial<ProjectActionDto> = {}): ProjectActionDto => ({
+  type: 'command',
   id: 'a1',
   projectId: 'p1',
   label: 'Tests',
@@ -41,6 +42,8 @@ const action = (over: Partial<ActionInput> = {}): ActionInput => ({
   lastRun: null,
   runs: [],
   approved: null,
+  onDemand: true,
+  schedule: null,
   ...over,
 })
 
@@ -74,6 +77,7 @@ const run = (status: ScheduledRunDto['status'], startedAt: number, over: Partial
 })
 
 const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
+  type: 'agent',
   id: 't1',
   projectId: 'p1',
   userId: 'u1',
@@ -82,6 +86,7 @@ const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   config: { model: 'opus' } as ScheduledTaskDto['config'],
   prompt: 'Passe en revue les dépendances.',
   cadence: { kind: 'cron', expression: '0 3 * * *' },
+  onDemand: true,
   executionMode: 'fresh',
   overlapPolicy: 'skip',
   confined: null,
@@ -97,11 +102,11 @@ const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   ...over,
 })
 
-/* ------------------------------------------------------------------ MOD-2 : fromAction */
+/* ------------------------------------------------------------------ MOD-2 : automationOf */
 
-test('fromAction : une commande, toujours à la demande, jamais planifiée sans le serveur', () => {
-  const item = fromAction(action({ description: 'La suite entière' }))
-  assert.equal(item.id, 'a-a1')
+test('automationOf : une commande, toujours à la demande, jamais planifiée sans le serveur', () => {
+  const item = automationOf(action({ description: 'La suite entière' }))
+  assert.equal(item.id, 'a1')
   assert.equal(item.what, 'command')
   assert.equal(item.commandKind, 'task')
   assert.equal(item.command, 'pnpm test')
@@ -113,52 +118,52 @@ test('fromAction : une commande, toujours à la demande, jamais planifiée sans 
   assert.equal(item.live, null)
   assert.equal(item.review, null)
   assert.equal(item.failStreak, 0)
-  assert.equal(item.source.kind, 'action')
+  assert.equal(item.source.type, 'command')
 })
 
-test('fromAction : service actif → live avec ports, départ et lien résolu', () => {
-  const item = fromAction(
+test('automationOf : service actif → live avec ports, départ et lien résolu', () => {
+  const item = automationOf(
     action({ kind: 'service', url: 'http://h:{port}/', service: service('active', { ports: [5173, 5174], startedAt: NOW - 2 * HOUR }) }),
   )
   assert.deepEqual(item.live, { kind: 'service', ports: [5173, 5174], since: NOW - 2 * HOUR, href: 'http://h:5173/' })
   assert.equal(liveText(item, NOW, t), 'service · :5173 :5174 · depuis 2 h')
 })
 
-test('fromAction : service en échec → un échec, sans live', () => {
-  const item = fromAction(action({ kind: 'service', service: service('failed') }))
+test('automationOf : service en échec → un échec, sans live', () => {
+  const item = automationOf(action({ kind: 'service', service: service('failed') }))
   assert.equal(item.live, null)
   assert.equal(item.failStreak, 1)
 })
 
-test('fromAction : tâche dont le terminal vit → live terminal', () => {
-  const item = fromAction(action({ lastRun: { terminalId: 'term1', alive: true, exitCode: null, startedAt: NOW - MIN } }))
+test('automationOf : tâche dont le terminal vit → live terminal', () => {
+  const item = automationOf(action({ lastRun: { terminalId: 'term1', alive: true, exitCode: null, startedAt: NOW - MIN } }))
   assert.deepEqual(item.live, { kind: 'terminal', terminalId: 'term1', since: NOW - MIN })
   assert.equal(liveText(item, NOW, t), 'en cours dans un terminal du panneau')
   // Le passage qui tourne n'est pas un passage fini.
   assert.deepEqual(item.runs, [])
 })
 
-test('fromAction : sans passages du serveur, le dernier lancement fini en tient lieu', () => {
-  const ok = fromAction(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 0, startedAt: NOW - HOUR } }))
+test('automationOf : sans passages du serveur, le dernier lancement fini en tient lieu', () => {
+  const ok = automationOf(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 0, startedAt: NOW - HOUR } }))
   assert.equal(ok.runs.length, 1)
   assert.equal(ok.runs[0]!.status, 'succeeded')
   assert.equal(ok.runs[0]!.exitCode, 0)
-  const ko = fromAction(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 2, startedAt: NOW - HOUR } }))
+  const ko = automationOf(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 2, startedAt: NOW - HOUR } }))
   assert.equal(ko.runs[0]!.status, 'failed')
   assert.equal(ko.failStreak, 1)
   // Un code inconnu : le daemon a redémarré pendant qu'elle tournait.
-  const cut = fromAction(action({ lastRun: { terminalId: 'x', alive: false, exitCode: null, startedAt: NOW - HOUR } }))
+  const cut = automationOf(action({ lastRun: { terminalId: 'x', alive: false, exitCode: null, startedAt: NOW - HOUR } }))
   assert.equal(cut.runs[0]!.status, 'stopped')
   assert.equal(cut.failStreak, 0)
   // 128 + n : tuée par le signal n. Ctrl-C ou SIGTERM l'ont arrêtée, SIGSEGV l'a fait planter.
-  const interrupted = fromAction(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 130, startedAt: NOW - HOUR } }))
+  const interrupted = automationOf(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 130, startedAt: NOW - HOUR } }))
   assert.equal(interrupted.runs[0]!.status, 'stopped')
-  const crashed = fromAction(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 139, startedAt: NOW - HOUR } }))
+  const crashed = automationOf(action({ lastRun: { terminalId: 'x', alive: false, exitCode: 139, startedAt: NOW - HOUR } }))
   assert.equal(crashed.runs[0]!.status, 'failed')
 })
 
-test('fromAction : les passages du serveur priment, et les arrêtés ne jugent pas', () => {
-  const item = fromAction(
+test('automationOf : les passages du serveur priment, et les arrêtés ne jugent pas', () => {
+  const item = automationOf(
     action({
       runs: [
         cmdRun('r3', 'failed', NOW - HOUR, 1),
@@ -173,8 +178,8 @@ test('fromAction : les passages du serveur priment, et les arrêtés ne jugent p
   assert.equal(item.failStreak, 2)
 })
 
-test('fromAction : un passage planifié qui tourne sans terminal est live « run »', () => {
-  const item = fromAction(
+test('automationOf : un passage planifié qui tourne sans terminal est live « run »', () => {
+  const item = automationOf(
     action({
       runs: [cmdRun('r1', 'running', NOW - 4 * MIN, null)],
     }),
@@ -182,17 +187,17 @@ test('fromAction : un passage planifié qui tourne sans terminal est live « run
   assert.deepEqual(item.live, { kind: 'run', since: NOW - 4 * MIN, conversationId: null, checking: false })
 })
 
-test('fromAction : cadence et à la demande, quand le serveur les donne', () => {
-  const item = fromAction(
+test('automationOf : cadence et à la demande, quand le serveur les donne', () => {
+  const item = automationOf(
     action({ onDemand: false, schedule: { cadence: { kind: 'interval', minutes: 60 }, enabled: false, nextRunAt: null } }),
   )
   assert.equal(item.onDemand, false)
   assert.deepEqual(item.schedule, { cadence: { kind: 'interval', minutes: 60 }, enabled: false, nextRunAt: null })
 })
 
-test('fromAction : la fenêtre d’un service planifié, lue dans son arrêt', () => {
+test('automationOf : la fenêtre d’un service planifié, lue dans son arrêt', () => {
   const stopCadence = { kind: 'cron' as const, expression: '0 19 * * 1-5' }
-  const item = fromAction(action({
+  const item = automationOf(action({
     kind: 'service',
     schedule: {
       cadence: { kind: 'cron', expression: '0 8 * * 1-5' }, enabled: true, nextRunAt: null, lastRunAt: null,
@@ -200,54 +205,54 @@ test('fromAction : la fenêtre d’un service planifié, lue dans son arrêt', (
     },
   }))
   assert.deepEqual(item.schedule?.serviceWindow, { stopCadence })
-  assert.equal(fromAction(action({ kind: 'service' })).schedule, null)
+  assert.equal(automationOf(action({ kind: 'service' })).schedule, null)
 })
 
-test('fromAction : proposée → à relire, avec la session ou sa disparition', () => {
-  const kept = fromAction(action({ status: 'proposed', agentConversationId: 'c9', agentConversationTitle: 'Mettre en place la CI' }))
+test('automationOf : proposée → à relire, avec la session ou sa disparition', () => {
+  const kept = automationOf(action({ status: 'proposed', agentConversationId: 'c9', agentConversationTitle: 'Mettre en place la CI' }))
   assert.deepEqual(kept.review, { kind: 'proposed', conversationId: 'c9', title: 'Mettre en place la CI' })
-  const gone = fromAction(action({ status: 'proposed', agentConversationId: null, agentConversationTitle: null }))
+  const gone = automationOf(action({ status: 'proposed', agentConversationId: null, agentConversationTitle: null }))
   assert.deepEqual(gone.review, { kind: 'proposed', conversationId: null, title: null })
   assert.equal(actionState(gone, NOW, t).text, 'À relire — proposée dans une session supprimée')
 })
 
-/* ------------------------------------------------------------------ MOD-3 : fromTask */
+/* ------------------------------------------------------------------ MOD-3 : automationOf */
 
-test('fromTask : un agent, à la demande et planifié', () => {
-  const item = fromTask(task())
-  assert.equal(item.id, 't-t1')
+test('automationOf : un agent, à la demande et planifié', () => {
+  const item = automationOf(task())
+  assert.equal(item.id, 't1')
   assert.equal(item.what, 'agent')
   assert.equal(item.agent, 'claude')
   assert.equal(item.prompt, 'Passe en revue les dépendances.')
   assert.equal(item.label, 'Revue nocturne')
   assert.equal(item.onDemand, true)
   assert.deepEqual(item.schedule, { cadence: { kind: 'cron', expression: '0 3 * * *' }, enabled: true, nextRunAt: NOW + 3 * HOUR })
-  assert.equal(item.source.kind, 'task')
+  assert.equal(item.source.type, 'agent')
 })
 
-test('fromTask : sans cadence (AC-04), seulement à la demande', () => {
-  const item = fromTask(task({ cadence: null as unknown as ScheduledTaskDto['cadence'] }))
+test('automationOf : sans cadence (AC-04), seulement à la demande', () => {
+  const item = automationOf(task({ cadence: null as unknown as ScheduledTaskDto['cadence'] }))
   assert.equal(item.schedule, null)
   assert.equal(item.onDemand, true)
 })
 
-test('fromTask : passage en cours ou en vérification → live « run » avec sa session', () => {
-  const running = fromTask(task({ runs: [run('running', NOW - 7 * MIN), run('succeeded', NOW - DAY)] }))
+test('automationOf : passage en cours ou en vérification → live « run » avec sa session', () => {
+  const running = automationOf(task({ runs: [run('running', NOW - 7 * MIN), run('succeeded', NOW - DAY)] }))
   assert.deepEqual(running.live, { kind: 'run', since: NOW - 7 * MIN, conversationId: `c-${NOW - 7 * MIN}`, checking: false })
   assert.equal(liveText(running, NOW, t), 'passage en cours depuis 7 min')
-  const checking = fromTask(task({ runs: [run('checking', NOW - MIN, { conversationId: null })] }))
+  const checking = automationOf(task({ runs: [run('checking', NOW - MIN, { conversationId: null })] }))
   assert.equal(checking.live?.kind, 'run')
   assert.equal(checking.live?.kind === 'run' && checking.live.checking, true)
 })
 
-test('fromTask : script de vérification à valider → à relire', () => {
-  const item = fromTask(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: false, proposedBy: 'c1' } }))
+test('automationOf : script de vérification à valider → à relire', () => {
+  const item = automationOf(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: false, proposedBy: 'c1' } }))
   assert.deepEqual(item.review, { kind: 'checkScript' })
-  assert.equal(fromTask(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: true, proposedBy: null } })).review, null)
+  assert.equal(automationOf(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: true, proposedBy: null } })).review, null)
 })
 
-test('fromTask : échecs d’affilée en tête des passages jugés, sautés et en cours ignorés', () => {
-  const item = fromTask(
+test('automationOf : échecs d’affilée en tête des passages jugés, sautés et en cours ignorés', () => {
+  const item = automationOf(
     task({
       runs: [
         run('running', NOW - MIN),
@@ -266,51 +271,51 @@ test('fromTask : échecs d’affilée en tête des passages jugés, sautés et e
 
 /* ------------------------------------------------------------------ MOD-5 : assemblage */
 
-test('automationsOf : actions et tâches d’un projet, ou de tous', () => {
+test('automationsOf : actions d’un projet, ou de tous', () => {
   const actions = [action(), action({ id: 'a2', projectId: 'p2' })]
   const tasks = [task(), task({ id: 't2', projectId: null })]
-  assert.deepEqual(automationsOf(actions, tasks, { projectId: 'p1' }).map((item) => item.id), ['a-a1', 't-t1'])
-  assert.deepEqual(automationsOf(actions, tasks, { all: true }).map((item) => item.id), ['a-a1', 'a-a2', 't-t1', 't-t2'])
+  assert.deepEqual(automationsOf([...actions, ...tasks], { projectId: 'p1' }).map((item) => item.id), ['a1', 't1'])
+  assert.deepEqual(automationsOf([...actions, ...tasks], { all: true }).map((item) => item.id), ['a1', 'a2', 't1', 't2'])
 })
 
 /* ------------------------------------------------------------------ LAN-5 : actionState */
 
 const states: [string, Automation, { tone: string; text: string }][] = [
-  ['à relire', fromAction(action({ status: 'proposed', agentConversationTitle: 'CI' })), { tone: 'review', text: 'À relire — proposée dans « CI »' }],
-  ['script à valider', fromTask(task({ check: { script: 'x', timeoutSeconds: 5, approved: false, proposedBy: null } })), { tone: 'review', text: 'À relire — script de vérification à valider' }],
+  ['à relire', automationOf(action({ status: 'proposed', agentConversationTitle: 'CI' })), { tone: 'review', text: 'À relire — proposée dans « CI »' }],
+  ['script à valider', automationOf(task({ check: { script: 'x', timeoutSeconds: 5, approved: false, proposedBy: null } })), { tone: 'review', text: 'À relire — script de vérification à valider' }],
   [
     'service en marche',
-    fromAction(action({ kind: 'service', service: service('active', { ports: [5173], startedAt: NOW - 2 * HOUR }) })),
+    automationOf(action({ kind: 'service', service: service('active', { ports: [5173], startedAt: NOW - 2 * HOUR }) })),
     { tone: 'live', text: 'En marche · :5173 · depuis 2 h' },
   ],
-  ['service qui démarre, sans port', fromAction(action({ kind: 'service', service: service('activating') })), { tone: 'live', text: 'En marche' }],
-  ['service arrêté', fromAction(action({ kind: 'service', service: service('inactive') })), { tone: 'idle', text: 'Arrêté' }],
-  ['service en échec', fromAction(action({ kind: 'service', service: service('failed') })), { tone: 'fail', text: 'Arrêté sur une erreur' }],
+  ['service qui démarre, sans port', automationOf(action({ kind: 'service', service: service('activating') })), { tone: 'live', text: 'En marche' }],
+  ['service arrêté', automationOf(action({ kind: 'service', service: service('inactive') })), { tone: 'idle', text: 'Arrêté' }],
+  ['service en échec', automationOf(action({ kind: 'service', service: service('failed') })), { tone: 'fail', text: 'Arrêté sur une erreur' }],
   [
     'commande dans un terminal',
-    fromAction(action({ lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW - MIN } })),
+    automationOf(action({ lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW - MIN } })),
     { tone: 'live', text: 'En cours dans un terminal du panneau' },
   ],
-  ['passage d’agent', fromTask(task({ runs: [run('running', NOW - 3 * MIN)] })), { tone: 'live', text: 'En cours · depuis 3 min' }],
-  ['vérification', fromTask(task({ runs: [run('checking', NOW - 3 * MIN)] })), { tone: 'live', text: 'Vérification · depuis 3 min' }],
+  ['passage d’agent', automationOf(task({ runs: [run('running', NOW - 3 * MIN)] })), { tone: 'live', text: 'En cours · depuis 3 min' }],
+  ['vérification', automationOf(task({ runs: [run('checking', NOW - 3 * MIN)] })), { tone: 'live', text: 'Vérification · depuis 3 min' }],
   [
     'échecs d’affilée',
-    fromTask(task({ runs: [run('failed', NOW - HOUR), run('timed_out', NOW - 2 * HOUR), run('failed', NOW - 3 * HOUR)] })),
+    automationOf(task({ runs: [run('failed', NOW - HOUR), run('timed_out', NOW - 2 * HOUR), run('failed', NOW - 3 * HOUR)] })),
     { tone: 'fail', text: '3 échecs d’affilée' },
   ],
-  ['jamais lancée', fromTask(task()), { tone: 'idle', text: 'Jamais lancée' }],
-  ['réussie', fromTask(task({ runs: [run('succeeded', NOW - 3 * MIN)] })), { tone: 'idle', text: 'Réussie · il y a 3 min' }],
+  ['jamais lancée', automationOf(task()), { tone: 'idle', text: 'Jamais lancée' }],
+  ['réussie', automationOf(task({ runs: [run('succeeded', NOW - 3 * MIN)] })), { tone: 'idle', text: 'Réussie · il y a 3 min' }],
   [
     'échec avec code',
-    fromAction(action({ lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - 2 * HOUR } })),
+    automationOf(action({ lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - 2 * HOUR } })),
     { tone: 'fail', text: 'Échec (code 1) · il y a 2 h' },
   ],
-  ['échec d’agent', fromTask(task({ runs: [run('failed', NOW - HOUR), run('succeeded', NOW - DAY)] })), { tone: 'fail', text: 'Échec · il y a 1 h' }],
-  ['trop longue', fromTask(task({ runs: [run('timed_out', NOW - HOUR)] })), { tone: 'fail', text: 'Trop longue · il y a 1 h' }],
-  ['sautée', fromTask(task({ runs: [run('skipped', NOW - HOUR), run('succeeded', NOW - DAY)] })), { tone: 'idle', text: 'Sautée · il y a 1 h' }],
+  ['échec d’agent', automationOf(task({ runs: [run('failed', NOW - HOUR), run('succeeded', NOW - DAY)] })), { tone: 'fail', text: 'Échec · il y a 1 h' }],
+  ['trop longue', automationOf(task({ runs: [run('timed_out', NOW - HOUR)] })), { tone: 'fail', text: 'Trop longue · il y a 1 h' }],
+  ['sautée', automationOf(task({ runs: [run('skipped', NOW - HOUR), run('succeeded', NOW - DAY)] })), { tone: 'idle', text: 'Sautée · il y a 1 h' }],
   [
     'arrêtée',
-    fromAction(action({ lastRun: { terminalId: 't', alive: false, exitCode: null, startedAt: NOW - HOUR } })),
+    automationOf(action({ lastRun: { terminalId: 't', alive: false, exitCode: null, startedAt: NOW - HOUR } })),
     { tone: 'idle', text: 'Arrêtée · il y a 1 h' },
   ],
 ]
@@ -322,57 +327,57 @@ for (const [name, item, expected] of states) {
 }
 
 test('actionState : la relecture prime sur ce qui tourne', () => {
-  const item = fromAction(
+  const item = automationOf(
     action({ kind: 'service', status: 'proposed', agentConversationTitle: 'CI', service: service('active', { ports: [1] }) }),
   )
   assert.equal(actionState(item, NOW, t).tone, 'review')
 })
 
 test('actionState : en anglais', () => {
-  const item = fromAction(action({ lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - 2 * HOUR } }))
+  const item = automationOf(action({ lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - 2 * HOUR } }))
   assert.equal(actionState(item, NOW, tEn).text, 'Failed (exit 1) · 2 h ago')
 })
 
 /* ------------------------------------------------------------------ DET-1 : stateSentence */
 
 const sentences: [string, Automation, { text: string; emphasis: string | null }][] = [
-  ['à relire', fromAction(action({ status: 'proposed', agentConversationTitle: 'CI' })), { text: 'À relire avant son prochain lancement : proposée dans « CI ».', emphasis: 'review' }],
+  ['à relire', automationOf(action({ status: 'proposed', agentConversationTitle: 'CI' })), { text: 'À relire avant son prochain lancement : proposée dans « CI ».', emphasis: 'review' }],
   [
     'service en marche',
-    fromAction(action({ kind: 'service', service: service('active', { ports: [5173], startedAt: NOW - 2 * HOUR }) })),
+    automationOf(action({ kind: 'service', service: service('active', { ports: [5173], startedAt: NOW - 2 * HOUR }) })),
     { text: 'Le service tourne — :5173 · depuis 2 h.', emphasis: null },
   ],
-  ['service qui démarre', fromAction(action({ kind: 'service', service: service('activating') })), { text: 'Le service tourne.', emphasis: null }],
-  ['passage en cours', fromTask(task({ runs: [run('running', NOW - 3 * MIN)] })), { text: 'Un passage est en cours : depuis 3 min.', emphasis: null }],
+  ['service qui démarre', automationOf(action({ kind: 'service', service: service('activating') })), { text: 'Le service tourne.', emphasis: null }],
+  ['passage en cours', automationOf(task({ runs: [run('running', NOW - 3 * MIN)] })), { text: 'Un passage est en cours : depuis 3 min.', emphasis: null }],
   [
     'terminal',
-    fromAction(action({ lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW - MIN } })),
+    automationOf(action({ lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW - MIN } })),
     { text: 'La commande tourne dans un terminal du panneau.', emphasis: null },
   ],
   [
     'échecs d’affilée',
-    fromTask(task({ runs: [run('failed', NOW - HOUR), run('failed', NOW - 2 * HOUR)] })),
+    automationOf(task({ runs: [run('failed', NOW - HOUR), run('failed', NOW - 2 * HOUR)] })),
     { text: '2 échecs d’affilée — dernier il y a 1 h.', emphasis: 'fail' },
   ],
-  ['service arrêté', fromAction(action({ kind: 'service', service: service('inactive') })), { text: 'Le service est arrêté.', emphasis: null }],
-  ['service en échec', fromAction(action({ kind: 'service', service: service('failed') })), { text: 'Le service s’est arrêté sur une erreur.', emphasis: null }],
+  ['service arrêté', automationOf(action({ kind: 'service', service: service('inactive') })), { text: 'Le service est arrêté.', emphasis: null }],
+  ['service en échec', automationOf(action({ kind: 'service', service: service('failed') })), { text: 'Le service s’est arrêté sur une erreur.', emphasis: null }],
   [
     'en pause',
-    fromTask(task({ enabled: false, runs: [run('succeeded', NOW - DAY)] })),
+    automationOf(task({ enabled: false, runs: [run('succeeded', NOW - DAY)] })),
     { text: 'Planification en pause : elle ne part qu’à la main.', emphasis: null },
   ],
   [
     'en pause, pas à la demande',
-    fromAction(action({ onDemand: false, schedule: { cadence: { kind: 'interval', minutes: 60 }, enabled: false, nextRunAt: null } })),
+    automationOf(action({ onDemand: false, schedule: { cadence: { kind: 'interval', minutes: 60 }, enabled: false, nextRunAt: null } })),
     { text: 'Planification en pause : elle ne part plus.', emphasis: null },
   ],
   [
     'dernier réussi, avec code',
-    fromAction(action({ lastRun: { terminalId: 't', alive: false, exitCode: 0, startedAt: NOW - 3 * MIN } })),
+    automationOf(action({ lastRun: { terminalId: 't', alive: false, exitCode: 0, startedAt: NOW - 3 * MIN } })),
     { text: 'Dernier passage réussi il y a 3 min (code 0).', emphasis: null },
   ],
-  ['dernier d’agent', fromTask(task({ runs: [run('skipped', NOW - HOUR)] })), { text: 'Dernier passage sauté il y a 1 h.', emphasis: null }],
-  ['jamais', fromTask(task()), { text: 'Jamais lancée.', emphasis: null }],
+  ['dernier d’agent', automationOf(task({ runs: [run('skipped', NOW - HOUR)] })), { text: 'Dernier passage sauté il y a 1 h.', emphasis: null }],
+  ['jamais', automationOf(task()), { text: 'Jamais lancée.', emphasis: null }],
 ]
 
 for (const [name, item, expected] of sentences) {
@@ -384,12 +389,12 @@ for (const [name, item, expected] of sentences) {
 }
 
 test('stateSentence : « dernier » date le dernier échec, pas un passage sauté après lui', () => {
-  const item = fromTask(task({ runs: [run('skipped', NOW - 10 * MIN), run('failed', NOW - HOUR), run('failed', NOW - 2 * HOUR)] }))
+  const item = automationOf(task({ runs: [run('skipped', NOW - 10 * MIN), run('failed', NOW - HOUR), run('failed', NOW - 2 * HOUR)] }))
   assert.equal(stateSentence(item, NOW, t).text, '2 échecs d’affilée — dernier il y a 1 h.')
 })
 
 test('un service en échec se dit pareil sur la tuile et dans le détail', () => {
-  const item = fromAction(
+  const item = automationOf(
     action({
       kind: 'service',
       service: service('failed'),
@@ -403,17 +408,17 @@ test('un service en échec se dit pareil sur la tuile et dans le détail', () =>
 /* ------------------------------------------------------------------ nature, quand, cadence */
 
 test('natureOf, natureWord', () => {
-  assert.deepEqual(natureOf(fromAction(action())), { what: 'command', kind: 'task', agent: undefined })
-  assert.equal(natureWord(natureOf(fromAction(action({ kind: 'service' }))), t), 'Commande · service')
-  assert.equal(natureWord(natureOf(fromAction(action())), t), 'Commande · tâche')
-  assert.equal(natureWord(natureOf(fromTask(task())), t), 'Agent')
+  assert.deepEqual(natureOf(automationOf(action())), { what: 'command', kind: 'task', agent: undefined })
+  assert.equal(natureWord(natureOf(automationOf(action({ kind: 'service' }))), t), 'Commande · service')
+  assert.equal(natureWord(natureOf(automationOf(action())), t), 'Commande · tâche')
+  assert.equal(natureWord(natureOf(automationOf(task())), t), 'Agent')
 })
 
 test('whenKind, whenWords, cadenceText', () => {
-  const demand = fromAction(action())
-  const both = fromTask(task({ cadence: { kind: 'interval', minutes: 120 } }))
-  const paused = fromTask(task({ cadence: { kind: 'interval', minutes: 120 }, enabled: false }))
-  const only = fromAction(action({ onDemand: false, schedule: { cadence: { kind: 'interval', minutes: 2880 }, enabled: true, nextRunAt: null } }))
+  const demand = automationOf(action())
+  const both = automationOf(task({ cadence: { kind: 'interval', minutes: 120 } }))
+  const paused = automationOf(task({ cadence: { kind: 'interval', minutes: 120 }, enabled: false }))
+  const only = automationOf(action({ onDemand: false, schedule: { cadence: { kind: 'interval', minutes: 2880 }, enabled: true, nextRunAt: null } }))
   assert.equal(whenKind(demand), 'demand')
   assert.equal(whenKind(both), 'both')
   assert.equal(whenKind(only), 'scheduled')
@@ -424,8 +429,8 @@ test('whenKind, whenWords, cadenceText', () => {
   assert.deepEqual(whenWords(paused, t, 'fr'), ['À la demande', 'Toutes les 2 h (en pause)'])
   assert.deepEqual(whenWords(only, t, 'fr'), ['Tous les 2 j'])
   // Un motif cron passe par sa lecture humaine, un motif illisible reste tel quel.
-  assert.equal(cadenceText(fromTask(task()), tEn, 'en'), 'At 03:00')
-  assert.equal(cadenceText(fromTask(task({ cadence: { kind: 'cron', expression: 'nope' } })), t, 'fr'), 'nope')
+  assert.equal(cadenceText(automationOf(task()), tEn, 'en'), 'At 03:00')
+  assert.equal(cadenceText(automationOf(task({ cadence: { kind: 'cron', expression: 'nope' } })), t, 'fr'), 'nope')
 })
 
 /* ------------------------------------------------------------------ verdicts : une seule table */
@@ -444,11 +449,11 @@ test('RUN_VERDICTS couvre chaque statut d’un passage, d’agent comme de comma
 /* ------------------------------------------------------------------ AO-1/2 : filtres, sections, groupes */
 
 const items = {
-  service: fromAction(action({ id: 's', kind: 'service', label: 'Serveur de dev', command: 'pnpm dev', service: service('active') })),
-  failing: fromAction(action({ id: 'f', label: 'Lint', command: 'pnpm lint', lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - HOUR } })),
-  proposed: fromAction(action({ id: 'p', label: 'Seed', command: 'pnpm seed', status: 'proposed' })),
-  agent: fromTask(task({ id: 'g', name: 'Revue', prompt: 'Relis les DÉPENDANCES' })),
-  pausedAgent: fromTask(task({ id: 'h', name: 'Rapport', enabled: false })),
+  service: automationOf(action({ id: 's', kind: 'service', label: 'Serveur de dev', command: 'pnpm dev', service: service('active') })),
+  failing: automationOf(action({ id: 'f', label: 'Lint', command: 'pnpm lint', lastRun: { terminalId: 't', alive: false, exitCode: 1, startedAt: NOW - HOUR } })),
+  proposed: automationOf(action({ id: 'p', label: 'Seed', command: 'pnpm seed', status: 'proposed' })),
+  agent: automationOf(task({ id: 'g', name: 'Revue', prompt: 'Relis les DÉPENDANCES' })),
+  pausedAgent: automationOf(task({ id: 'h', name: 'Rapport', enabled: false })),
 }
 
 test('matchesFilters : un groupe vide laisse tout passer', () => {
@@ -496,7 +501,7 @@ test('sectionOf : chaque action dans une seule section, ce qui tourne d’abord'
   assert.equal(sectionOf(items.agent), 'scheduled')
   assert.equal(sectionOf(items.pausedAgent), 'scheduled')
   assert.equal(sectionOf(items.failing), 'demand')
-  const runningProposed = fromAction(action({ status: 'proposed', lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW } }))
+  const runningProposed = automationOf(action({ status: 'proposed', lastRun: { terminalId: 't', alive: true, exitCode: null, startedAt: NOW } }))
   assert.equal(sectionOf(runningProposed), 'live')
 })
 
@@ -509,7 +514,7 @@ test('launcherGroupOf : services, commandes, agents', () => {
 /* ------------------------------------------------------------------ brouillons (Q5 : la nature ne change pas) */
 
 test('draftOf : de quoi rouvrir l’éditeur sur une action existante', () => {
-  const command = draftOf(fromAction(action({ kind: 'service', subdir: 'apps/web', url: 'http://h:{port}', description: 'Vite', onDemand: true })))
+  const command = draftOf(automationOf(action({ kind: 'service', subdir: 'apps/web', url: 'http://h:{port}', description: 'Vite', onDemand: true })))
   assert.deepEqual(command, {
     what: 'command',
     body: {
@@ -524,51 +529,51 @@ test('draftOf : de quoi rouvrir l’éditeur sur une action existante', () => {
     },
   })
   // Où il tourne, sa branche et sa cadence suivent : « Dupliquer » les garde.
-  const pinned = draftOf(fromAction(action({ kind: 'service', placement: 'branch', pinnedBranch: 'dev', onDemand: true })))
+  const pinned = draftOf(automationOf(action({ kind: 'service', placement: 'branch', pinnedBranch: 'dev', onDemand: true })))
   assert.equal(pinned.what === 'command' && pinned.body.pinnedBranch, 'dev')
   const planned = draftOf(
-    fromAction(action({ onDemand: false, schedule: { cadence: { kind: 'cron', expression: '0 3 * * *' }, enabled: true, nextRunAt: null, lastRunAt: null, maxDurationMinutes: 20 } as ActionInput['schedule'] })),
+    automationOf(action({ onDemand: false, schedule: { cadence: { kind: 'cron', expression: '0 3 * * *' }, enabled: true, nextRunAt: null, lastRunAt: null, maxDurationMinutes: 20 } as ProjectActionDto['schedule'] })),
   )
   assert.deepEqual(planned.what === 'command' && planned.body.schedule, { cadence: { kind: 'cron', expression: '0 3 * * *' }, maxDurationMinutes: 20 })
   assert.equal(planned.what === 'command' && planned.body.onDemand, false)
-  const agent = draftOf(fromTask(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: true, proposedBy: null } })))
+  const agent = draftOf(automationOf(task({ check: { script: 'exit 0', timeoutSeconds: 60, approved: true, proposedBy: null } })))
   assert.equal(agent.what, 'agent')
   assert.equal(agent.what === 'agent' && agent.body.checkScript, 'exit 0')
   assert.equal(agent.what === 'agent' && agent.body.name, 'Revue nocturne')
 })
 
 test('duplicateDraft : même nature, libellé « (copie) »', () => {
-  const copy = duplicateDraft(fromAction(action()), t)
+  const copy = duplicateDraft(automationOf(action()), t)
   assert.equal(copy.what === 'command' && copy.body.label, 'Tests (copie)')
-  const agent = duplicateDraft(fromTask(task()), tEn)
+  const agent = duplicateDraft(automationOf(task()), tEn)
   assert.equal(agent.what === 'agent' && agent.body.name, 'Revue nocturne (copy)')
 })
 
 /* ------------------------------------------------------------------ LAN-7, LAN-9 : les gestes */
 
 test('primaryGestureOf : un seul geste principal, dans l’ordre de LAN-7', () => {
-  const proposed = fromAction(action({ kind: 'service', status: 'proposed', service: service('active', { ports: [5173] }) }))
+  const proposed = automationOf(action({ kind: 'service', status: 'proposed', service: service('active', { ports: [5173] }) }))
   assert.equal(primaryGestureOf(proposed), 'review')
-  assert.equal(primaryGestureOf(fromTask(task({ check: { script: 'test -f out', approved: false, timeoutSeconds: 60 } as ScheduledTaskDto['check'] }))), 'review')
+  assert.equal(primaryGestureOf(automationOf(task({ check: { script: 'test -f out', approved: false, timeoutSeconds: 60 } as ScheduledTaskDto['check'] }))), 'review')
   // Un service a son interrupteur, qu'il tourne ou non.
-  assert.equal(primaryGestureOf(fromAction(action({ kind: 'service', service: service('active') }))), 'switch')
-  assert.equal(primaryGestureOf(fromAction(action({ kind: 'service', service: service('inactive') }))), 'switch')
+  assert.equal(primaryGestureOf(automationOf(action({ kind: 'service', service: service('active') }))), 'switch')
+  assert.equal(primaryGestureOf(automationOf(action({ kind: 'service', service: service('inactive') }))), 'switch')
   assert.equal(
-    primaryGestureOf(fromAction(action({ lastRun: { terminalId: 'term1', alive: true, exitCode: null, startedAt: NOW - MIN } }))),
+    primaryGestureOf(automationOf(action({ lastRun: { terminalId: 'term1', alive: true, exitCode: null, startedAt: NOW - MIN } }))),
     'terminal',
   )
-  assert.equal(primaryGestureOf(fromTask(task({ runs: [run('running', NOW - MIN)] }))), 'session')
+  assert.equal(primaryGestureOf(automationOf(task({ runs: [run('running', NOW - MIN)] }))), 'session')
   // Un passage sans session à rejoindre (une commande planifiée) se relance.
-  assert.equal(primaryGestureOf(fromAction(action({ runs: [cmdRun('x1', 'running', NOW - MIN, null)] }))), 'launch')
-  assert.equal(primaryGestureOf(fromAction(action())), 'launch')
-  assert.equal(primaryGestureOf(fromTask(task())), 'launch')
+  assert.equal(primaryGestureOf(automationOf(action({ runs: [cmdRun('x1', 'running', NOW - MIN, null)] }))), 'launch')
+  assert.equal(primaryGestureOf(automationOf(action())), 'launch')
+  assert.equal(primaryGestureOf(automationOf(task())), 'launch')
 })
 
 test('picksTree : seule une commande choisit son arbre (Q6)', () => {
-  assert.equal(picksTree(fromAction(action())), true)
-  assert.equal(picksTree(fromAction(action({ kind: 'service' }))), true)
+  assert.equal(picksTree(automationOf(action())), true)
+  assert.equal(picksTree(automationOf(action({ kind: 'service' }))), true)
   // Une tâche d’agent dit elle-même où elle tourne (racine ou nouveau worktree).
-  assert.equal(picksTree(fromTask(task())), false)
+  assert.equal(picksTree(automationOf(task())), false)
 })
 
 test('launchTrees : les arbres présents sur le disque, six au plus', () => {

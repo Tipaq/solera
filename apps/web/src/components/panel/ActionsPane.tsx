@@ -65,7 +65,7 @@ const REVIEW_ANCHOR = 'pane-actions-review'
  * commandes, agents), la **Liste** par état, l'**Agenda** en liste par jour.
  *
  * Lancer part dans le worktree de la conversation. Le détail d'une commande lancée, celui
- * d'une action, son édition et le choix d'une action à planifier s'ouvrent **en pile**,
+ * d'une action, et son édition s'ouvrent **en pile**,
  * à la place de la liste (`ActionDrawer`) ; Échap y remonte d'un niveau. « En faire une
  * action », venu d'un autre onglet (`requestActionEdit`), ouvre ici l'éditeur pré-rempli.
  */

@@ -471,6 +471,7 @@ function toDto(
   runs: ActionRunDto[],
 ): ProjectActionDto {
   return {
+    type: 'command',
     id: row.id,
     projectId: row.projectId,
     label: row.label,

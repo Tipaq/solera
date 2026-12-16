@@ -1,4 +1,4 @@
-import { AlarmClock, Bot, ChevronDown, Plus, Server, SquareTerminal } from 'lucide-react'
+import { Bot, ChevronDown, Plus, Server, SquareTerminal } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Button, Popover, panelToolClass } from '@solera/ui'
 import type { NewActionKind } from '../../lib/action-panel'
@@ -16,12 +16,11 @@ const ENTRIES: NewActionEntry[] = [
   { kind: 'command', icon: <SquareTerminal size={15} />, title: 'actionsTab.new.command', hint: 'actionsTab.new.commandHint' },
   { kind: 'service', icon: <Server size={15} />, title: 'actionsTab.new.service', hint: 'actionsTab.new.serviceHint' },
   { kind: 'agent', icon: <Bot size={15} />, title: 'actionsTab.new.agent', hint: 'actionsTab.new.agentHint' },
-  { kind: 'schedule', icon: <AlarmClock size={15} />, title: 'actionsTab.new.schedule', hint: 'actionsTab.new.scheduleHint' },
 ]
 
 /**
  * « + Action ▾ » (AO-6) : la nature d'abord — une commande, un service, une tâche
- * d'agent — ou planifier une action qui existe déjà. Chaque entrée dit en une ligne ce
+ * d'agent. Chaque entrée dit en une ligne ce
  * qu'elle crée. La page Planifiées le reprend en « + Tâche ▾ », avec ses entrées.
  *
  * Dans la ligne d'outils du panneau (`inPanel`) : un outil bordé comme ses voisins, et
@@ -69,7 +68,6 @@ export function NewActionMenu({
     >
       {entries.map((entry) => (
         <div key={entry.kind}>
-          {entry.kind === 'schedule' ? <div className="my-1 border-t border-line" /> : null}
           <button
             type="button"
             onClick={() => pick(entry.kind)}

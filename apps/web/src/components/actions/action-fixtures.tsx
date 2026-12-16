@@ -10,7 +10,7 @@ const now = Date.UTC(2026, 9, 24, 10, 0)
 
 function action(id: string, extra: Partial<ProjectActionDto>): ProjectActionDto {
   const shown = {
-    id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
+    type: 'command' as const, id, projectId: PROJECT_ID, label: id, description: null, kind: 'task' as const, command: 'pnpm test', subdir: null,
     url: null, placement: 'follow' as const, pinnedBranch: null, status: 'approved' as const, agentConversationId: null, agentConversationTitle: null, createdAt: now,
     updatedAt: now, service: null, instances: [], lastRun: null, runs: [], onDemand: true, schedule: null, ...extra,
   }
