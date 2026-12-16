@@ -254,6 +254,7 @@ async function main(): Promise<void> {
   const worktreeCleanup = new WorktreeCleanup(db, config.paths.processOrigins, worktreeStatus, terminals, sessions)
   tasks.setCleanup(worktreeCleanup)
   decisions.retireWorktreeProposals()
+  decisions.retireReviewDecisions()
   // Une fusion détectée passe en « Terminé » les cartes des sessions qui vivaient dans l'arbre.
   watchMergedCards(db, worktreeStatus)
   // Et l'arbre fusionné est retiré, ses sessions gardées : leur prochain message le recrée (#304).

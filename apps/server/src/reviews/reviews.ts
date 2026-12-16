@@ -58,6 +58,9 @@ export type ReviewerConfig = (agent: AgentKind, project: ProjectRow, userId: str
  *
  * Les textes rendus sont rédigés pour le modèle, comme le reste des outils.
  */
+/** Lectures de PR en vol à la fois pendant le balayage de `reconcileMerged`. */
+const RECONCILE_CONCURRENCY = 4
+
 export class Reviews {
   constructor(
     private readonly ctx: AppContext,
@@ -429,19 +432,26 @@ export class Reviews {
       .innerJoin(conversations, eq(conversations.id, cardReviews.authorConversationId))
       .where(inArray(cardReviews.state, ['reviewing', 'changes', 'approved']))
       .all()
-    for (const { review, userId } of open) {
-      const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
-      if (!project) continue
-      try {
-        const pr = await this.forge.readPullRequest(project.workspacePath, String(review.prNumber), this.token?.(userId))
-        if (pr.state !== 'MERGED') continue
-      } catch {
-        // La forge ne répond pas : au prochain balayage.
-        continue
+    // Un appel forge par revue, quelques-uns à la fois : le balayage ne s'allonge pas d'un
+    // aller-retour par PR ouverte.
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < open.length) {
+        const { review, userId } = open[next++]!
+        const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
+        if (!project) continue
+        try {
+          const pr = await this.forge.readPullRequest(project.workspacePath, String(review.prNumber), this.token?.(userId))
+          if (pr.state !== 'MERGED') continue
+        } catch {
+          // La forge ne répond pas : au prochain balayage.
+          continue
+        }
+        this.markMerged(review)
+        this.note(review.cardId, review.authorConversationId, `PR #${review.prNumber} fusionnée dans \`${review.base}\` hors de Solera : revue close, carte terminée.`)
       }
-      this.markMerged(review)
-      this.note(review.cardId, review.authorConversationId, `PR #${review.prNumber} fusionnée dans \`${review.base}\` hors de Solera : revue close, carte terminée.`)
     }
+    await Promise.all(Array.from({ length: Math.min(RECONCILE_CONCURRENCY, open.length) }, worker))
   }
 
   /** La PR vise-t-elle la branche de la parente de sa carte ? Alors le vert fusionne. */
