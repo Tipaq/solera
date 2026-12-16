@@ -1629,6 +1629,7 @@ export class AgentRequests {
         const named = this.ctx.db
           .select()
           .from(projects)
+          // `lower()` de SQLite ne plie que l'ASCII : « Élan » et « élan » ne se confondent pas.
           .where(and(isNull(projects.archivedAt), sql`lower(${projects.name}) = lower(${destinationId})`))
           .all()
           .filter((row) => canSeeProject(row, target.userId))
