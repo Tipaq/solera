@@ -14,6 +14,7 @@ Chaque schéma répond à une seule question, à un seul niveau de zoom
 | [Plateformes](03-plateformes.md) | Où et sous quelle forme l'installer ? |
 | [Environnements d'exécution](04-environnements.md) | Où tournent les agents d'une session ? |
 | [Publication](05-publication.md) | Comment une version arrive-t-elle aux installations ? |
+| [Serveur MCP](06-serveur-mcp.md) | Quels outils, quelle livraison, quel confinement, quelles actions ? |
 
 ## Légende
 
