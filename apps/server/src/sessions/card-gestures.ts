@@ -115,7 +115,7 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
     // Un enfant sous une carte close ne la rouvrirait pas, et resterait orphelin d'un
     // travail déclaré fini : c'est une personne qui rouvre.
     if (CARD_CLOSED_COLUMNS.includes(parent.column)) {
-      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec update_cards.`)
+      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec \`write_cards\` (type \`update\`).`)
     }
   }
   const dueAt = payload.due === undefined ? null : parseDueDay(payload.due, 'due')
@@ -172,7 +172,7 @@ function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId' | 'splitCardI
   const card = id ? db.select().from(cards).where(and(eq(cards.id, id), eq(cards.projectId, projectId))).get() : undefined
   if (!card) {
     throw new Refusal(
-      "Cette session n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la session.",
+      "Cette session n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec `write_cards` (type `take`) ; ces gestes ne valent que pour la carte de la session.",
     )
   }
   return card
@@ -215,7 +215,7 @@ export function planPrecision(card: Pick<CardRow, 'description'>, title: string,
   }
   const description = appendCardPrecision(card.description, { day: today(), author: precisionAuthor(title), body })
   if (description.length > DESCRIPTION_MAX) {
-    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
+    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec `write_cards` (type `note`).')
   }
   return { description, body }
 }
@@ -314,7 +314,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
     throw new Refusal(`Refusé : la carte #${card.number} est arrivée de l'extérieur et personne ne l'a encore acceptée.`)
   }
   if (CARD_CLOSED_COLUMNS.includes(card.column)) {
-    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec update_cards.`)
+    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec \`write_cards\` (type \`update\`).`)
   }
 
   writeTransaction(db, (tx) => {
@@ -406,7 +406,7 @@ export function relateCardsFor(db: Db, requester: ConversationRow, projectId: st
   if (outcome.kind === 'unchanged') return `Rien à changer : #${card.number} est déjà ${words}.`
   const closing =
     relation === 'duplicate_of' && !CARD_CLOSED_COLUMNS.includes(card.column)
-      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par update_cards.`
+      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par \`write_cards\` (type \`update\`).`
       : ''
   return `#${card.number} « ${card.title} » est désormais ${words} « ${target.title} ».${closing}`
 }

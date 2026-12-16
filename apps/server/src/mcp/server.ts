@@ -7,6 +7,7 @@ import {
   McpToolCatalog,
   grantedFamilies,
   toolText,
+  unknownToolText,
   type ListedTool,
   type McpCaller,
   type McpServices,
@@ -66,7 +67,7 @@ export class SoleraMcp {
 
   async call(caller: McpCaller, name: string, args: unknown, signal: AbortSignal): Promise<McpToolResult> {
     const tool = this.catalog.get(name, caller, grantedFamilies(caller, this.ctx), this.ctx)
-    if (!tool) return toolText(`Outil inconnu : ${name}`, true)
+    if (!tool) return toolText(unknownToolText(name), true)
     try {
       return await this.watch.track(name, () =>
         this.catalog.call(tool, args, { caller, app: this.ctx, services: this.services, signal }),

@@ -1,3 +1,4 @@
+import { manageActionsChange } from './manage-actions-support.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -76,7 +77,7 @@ export function git(cwd: string, ...args: string[]): string {
 // `add_card_note` rejoint `write_cards` en mode session (#769) ; le mode global le garde.
 // `manage_actions` (#771) remplace ces trois outils en mode session, où ils restent appelables sans être annoncés ; le mode global garde `schedule_task`.
 const ACTIONS_MERGED = new Set(['manage_actions', 'list_actions', 'register_action', 'schedule_task'])
-const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
+const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'create_card', 'push_branch', 'open_pr'])
 
 /**
  * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le
@@ -328,8 +329,13 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
  */
 const withoutState = (text: string) => text.replace(/^État : [\s\S]*?\n\n(?=[^\n]* \| session:)/, '')
 
-/** L'appel du côté servi : `register_action`, `list_actions` et `schedule_task` y restent appelables (legacy, #790). */
-const servedCall = (side: Side, name: string, args: object) => side.served.call(name, args)
+/** L'appel du côté servi : `register_action`, `list_actions` et `schedule_task` n'y sont plus des outils (#792), leur geste passe par `manage_actions`. */
+async function servedCall(side: Side, name: string, args: object) {
+  const change = manageActionsChange(name, args)
+  if (!change) return side.served.call(name, args)
+  const result = await side.served.call('manage_actions', { changes: [change] })
+  return { ...result, text: result.text.replace(/^1\. [a-z]+ : /, '') }
+}
 
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)

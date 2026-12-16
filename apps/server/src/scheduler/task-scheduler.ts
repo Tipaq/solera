@@ -719,7 +719,7 @@ export function buildRunPrompt(input: {
   const header = [
     `[Tâche planifiée Solera « ${task.label} » — tir du ${date}${trigger === 'manual' ? ', lancé à la main' : ''}]`,
     '',
-    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (create_card) plutôt que de le faire. Le tir est interrompu au bout de ${task.scheduleMaxMinutes} min, et une demande de permission restée ${effectiveReplyTimeoutMinutes({ replyTimeoutMinutes: task.replyTimeoutMinutes, maxDurationMinutes: task.scheduleMaxMinutes })} min sans réponse est refusée et arrête le tir. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
+    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (\`write_cards\` (type \`create\`)) plutôt que de le faire. Le tir est interrompu au bout de ${task.scheduleMaxMinutes} min, et une demande de permission restée ${effectiveReplyTimeoutMinutes({ replyTimeoutMinutes: task.replyTimeoutMinutes, maxDurationMinutes: task.scheduleMaxMinutes })} min sans réponse est refusée et arrête le tir. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
     '',
   ]
 

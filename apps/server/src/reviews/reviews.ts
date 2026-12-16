@@ -85,7 +85,7 @@ export class Reviews {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette session n'est rattachée à aucune carte : la revue relit une PR au regard de la carte qu'elle traite. Rattache-la avec link_card, ou demande une relecture à l'utilisateur.",
+        "Cette session n'est rattachée à aucune carte : la revue relit une PR au regard de la carte qu'elle traite. Rattache-la avec `write_cards` (type `take`), ou demande une relecture à l'utilisateur.",
       )
     }
 
@@ -407,7 +407,7 @@ export class Reviews {
     this.note(review.cardId, sender.id, `${tag} fusionnée en squash dans \`${review.base}\`, la branche de la carte parente : carte terminée. La branche \`${review.branch}\` et son worktree restent en place.`)
     this.send(project.id, sender, author.id, [
       `${tag} est fusionnée dans \`${review.base}\`, et la carte est terminée.`,
-      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `update_cards` et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
+      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `write_cards` (type `update`) et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
     ].join('\n\n'))
   }
 

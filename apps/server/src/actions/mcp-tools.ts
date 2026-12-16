@@ -64,7 +64,7 @@ export const registerActionTool = defineTool({
     // mots : le schéma annonce l'objet, le zod laisse tout passer.
     schedule: listedAs(z.unknown(), {
       type: 'object',
-      description: `La planifier. Exactement une cadence, comme schedule_task : \`every_minutes\` (${MIN_AGENT_SCHEDULE_MINUTES} au moins), \`cron\` (cinq champs, heure du serveur) ou \`at\` (date ISO 8601). En plus, au besoin : \`max_duration_minutes\` (coupée au-delà, ${DEFAULT_SCHEDULE_DURATION_MINUTES} par défaut) et \`enabled\` (false met en pause ; seul, en modification, garde la cadence). Pour un \`service\`, \`stop\` : l'heure où l'arrêter, une cadence de la même forme (\`{ cron: '0 20 * * 1-5' }\`), null pour la retirer ; sans elle, il tourne jusqu'à ce qu'on l'arrête. \`null\` retire la planification.`,
+      description: `La planifier. Exactement une cadence, comme \`manage_actions\` (type \`agent\`) : \`every_minutes\` (${MIN_AGENT_SCHEDULE_MINUTES} au moins), \`cron\` (cinq champs, heure du serveur) ou \`at\` (date ISO 8601). En plus, au besoin : \`max_duration_minutes\` (coupée au-delà, ${DEFAULT_SCHEDULE_DURATION_MINUTES} par défaut) et \`enabled\` (false met en pause ; seul, en modification, garde la cadence). Pour un \`service\`, \`stop\` : l'heure où l'arrêter, une cadence de la même forme (\`{ cron: '0 20 * * 1-5' }\`), null pour la retirer ; sans elle, il tourne jusqu'à ce qu'on l'arrête. \`null\` retire la planification.`,
       properties: {
         ...CADENCE,
         max_duration_minutes: { type: 'integer' },
@@ -163,7 +163,7 @@ function renderActions(actions: CommandActionRow[]): string {
 export const listActionsTool = defineTool({
   name: 'list_actions',
   description:
-    "Liste les actions de ce projet : les boutons de l'onglet Actions du panneau Solera, qui lancent une commande d'un clic (serveur de dev, tests, seed…). Rend pour chacune son identifiant, sa nature, sa commande et si l'utilisateur l'a validée. Appelle-le avant register_action, pour modifier un bouton existant plutôt que d'en créer un doublon.",
+    "Liste les actions de ce projet : les boutons de l'onglet Actions du panneau Solera, qui lancent une commande d'un clic (serveur de dev, tests, seed…). Rend pour chacune son identifiant, sa nature, sa commande et si l'utilisateur l'a validée. Appelle-le avant `manage_actions` (type `command`), pour modifier un bouton existant plutôt que d'en créer un doublon.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({}),
@@ -220,8 +220,7 @@ function listAll(ctx: Parameters<typeof listActionsTool.handler>[1]): McpToolRes
  * `manage_actions` (#771) : un seul outil de gestion pour ce que Solera lance, commande
  * (un bouton, un service, une commande planifiée) ou session d'agent (une tâche planifiée).
  * Chaque changement passe par le geste qui existait, avec ses validations et sa relecture
- * par l'utilisateur ; la cadence se juge au même endroit (`parseAgentCadence`). Les
- * anciens outils restent appelables, sans être annoncés.
+ * par l'utilisateur ; la cadence se juge au même endroit (`parseAgentCadence`).
  */
 const MAX_ACTION_CHANGES = 10
 

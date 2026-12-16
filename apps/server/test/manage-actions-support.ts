@@ -15,6 +15,11 @@ const LEGACY: Record<string, (args: Record<string, unknown>) => object> = {
   schedule_task: (args) => ({ type: 'agent', ...args }),
 }
 
+/** Le changement `manage_actions` d'un ancien geste d'action, ou null pour tout autre outil. */
+export function manageActionsChange(name: string, args: object): object | null {
+  return LEGACY[name]?.(args as Record<string, unknown>) ?? null
+}
+
 export function throughManageActions(client: ToolClient): ToolClient['call'] {
   return async (name, args) => {
     const change = LEGACY[name]

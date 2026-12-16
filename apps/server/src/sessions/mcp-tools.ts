@@ -23,7 +23,7 @@ function describeStartSession(mode: McpMode): string {
     `Lance une nouvelle session Solera dans ${global ? 'un projet' : 'ce projet'}, que l'utilisateur suit et reprend comme les autres.`,
     global
       ? ''
-      : "Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça.",
+      : "Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec `write_cards` (type `create`). Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça.",
     global
       ? 'La session ne connaît rien de ce qui précède : `prompt` doit se suffire.'
       : 'La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire.',

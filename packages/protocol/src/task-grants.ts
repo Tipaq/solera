@@ -55,7 +55,6 @@ const READ_ONLY_SOLERA_MCP = new Set([
   'list_sessions',
   'search_history',
   'read_conversation',
-  'list_actions',
   'list_projects',
   'list_models',
   'read_instructions',
