@@ -22,9 +22,9 @@
     "@solera/protocol": "workspace:*",
     "@types/node": "^22.10.7",
     "electron": "44.9.0",
-    "electron-builder": "26.15.3",
-    "electron-updater": "6.8.9",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
     "tsup": "^8.3.5",
-    "tsx": "^4.19.2"
+    "tsx": "^4.23.16"
   }
 }
